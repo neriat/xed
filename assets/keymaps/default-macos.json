@@ -34,8 +34,6 @@
       "cmd-0": ["zed::ResetBufferFontSize", { "persist": false }],
       "cmd-alt-,": "zed::OpenSettingsFile",
       "cmd-q": "zed::Quit",
-      "cmd-h": "zed::Hide",
-      "alt-cmd-h": "zed::HideOthers",
       "cmd-m": "zed::Minimize",
       "ctrl-cmd-z": "edit_prediction::RatePredictions",
       "ctrl-cmd-i": "edit_prediction::ToggleMenu",

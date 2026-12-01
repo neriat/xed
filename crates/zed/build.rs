@@ -64,6 +64,19 @@ fn main() {
         }
     };
 
+    // xed: the number of commits on top of the upstream Zed tag is the xed build
+    // number, used to compare this build against xed's GitHub releases.
+    let upstream_tag = format!("v{}", std::env::var("CARGO_PKG_VERSION").unwrap_or_default());
+    if let Some(output) = Command::new("git")
+        .args(["rev-list", "--count", &format!("{upstream_tag}..HEAD")])
+        .output()
+        .ok()
+        && output.status.success()
+    {
+        let build_number = String::from_utf8_lossy(&output.stdout);
+        println!("cargo:rustc-env=XED_BUILD_NUMBER={}", build_number.trim());
+    }
+
     if let Some(git_sha) = git_sha {
         println!("cargo:rustc-env=ZED_COMMIT_SHA={git_sha}");
 

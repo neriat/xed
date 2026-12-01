@@ -1752,9 +1752,9 @@
   //
   // Default: false
   "disable_ai": true,
-  // Automatically update Zed. This setting may be ignored on Linux if
-  // installed through a package manager.
-  "auto_update": false,
+  // Check github.com/neriat/xed releases once a day and offer to open the
+  // release page when a newer Xed is available. Xed never installs updates itself.
+  "auto_update": true,
   // How to render LSP `textDocument/documentColor` colors in the editor.
   //
   // Possible values:

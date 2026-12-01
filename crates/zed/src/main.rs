@@ -661,7 +661,7 @@ fn main() {
 
         watcher_debug::init(app_state.clone(), cx);
         auto_update::init(client.clone(), cx);
-        auto_update_ui::init(cx);
+        zed::xed_update::init(client.http_client(), cx);
         reliability::init(client.clone(), app_state.workspace_store.clone(), cx);
         extension_host::init(
             extension_host_proxy.clone(),

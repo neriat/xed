@@ -2758,7 +2758,7 @@ mod tests {
     use node_runtime::NodeRuntime;
     use pretty_assertions::{assert_eq, assert_ne};
     use project::{Project, ProjectPath};
-    use prompt_store::PromptBuilder;
+    use futures::FutureExt as _;
     use remote::RemoteClient;
     use remote_server::{HeadlessAppState, HeadlessProject};
     use semver::Version;
@@ -3136,7 +3136,7 @@ mod tests {
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
                     assert_eq!(workspace.worktrees(cx).count(), 2);
-                    assert!(workspace.right_dock().read(cx).is_open());
+                    assert!(workspace.left_dock().read(cx).is_open());
                     assert!(
                         workspace
                             .active_pane()
@@ -5829,8 +5829,8 @@ mod tests {
         use workspace::ActivatePreviousPane;
         // From the JetBrains keymap
         use workspace::ActivatePreviousItem;
-        // From the VSCode keymap
-        use debugger_ui::Start;
+        // From the Emacs keymap
+        use zed_actions::command_palette::Toggle as ToggleCommandPalette;
 
         app_state
             .fs
@@ -5924,12 +5924,12 @@ mod tests {
             line!(),
         );
 
-        // Test the VSCode keymap overlay
+        // Test the Emacs keymap overlay
         app_state
             .fs
             .save(
                 paths::settings_file(),
-                &r#"{"base_keymap": "VSCode"}"#.into(),
+                &r#"{"base_keymap": "Emacs"}"#.into(),
                 Default::default(),
             )
             .await
@@ -5940,7 +5940,7 @@ mod tests {
         window
             .update(cx, |_, _, cx| {
                 workspace.update(cx, |workspace, cx| {
-                    workspace.register_action(|_, _: &Start, _window, _cx| {});
+                    workspace.register_action(|_, _: &ToggleCommandPalette, _window, _cx| {});
                     cx.notify();
                 });
             })
@@ -5950,7 +5950,7 @@ mod tests {
         assert_key_bindings_for(
             window.into(),
             cx,
-            vec![("backspace", &ActionB), ("f5", &Start)],
+            vec![("backspace", &ActionB), ("x", &ToggleCommandPalette)],
             line!(),
         );
     }
@@ -6115,17 +6115,13 @@ mod tests {
                 "assistant2",
                 "auto_update",
                 "branch_picker",
-                "bedrock",
                 "branches",
                 "buffer_search",
                 "call_hierarchy",
-                "channel_modal",
                 "cli",
                 "client",
                 "collab",
-                "collab_panel",
                 "command_palette",
-                "console",
                 "context_server",
                 "copilot",
                 "copilot_edit_predictions",
@@ -6147,7 +6143,6 @@ mod tests {
                 "highlights_tree_view",
                 "icon_theme_selector",
                 "image_viewer",
-                "inline_assistant",
                 "journal",
                 "keymap_editor",
                 "keystroke_input",
@@ -6159,13 +6154,14 @@ mod tests {
                 "markdown",
                 "menu",
                 "multi_workspace",
-                "new_process_modal",
                 "notebook",
                 "onboarding",
                 "outline",
                 "outline_panel",
                 "pane",
+                "pdf_viewer",
                 "picker",
+                "portal",
                 "project_bookmarks",
                 "project_panel",
                 "project_search",
@@ -6192,7 +6188,6 @@ mod tests {
                 "theme_selector",
                 "toast",
                 "toolchain",
-                "variable_list",
                 "vim",
                 "which_key",
                 "window",
@@ -6382,13 +6377,12 @@ mod tests {
             theme_settings::init(theme::LoadThemes::JustBase, cx);
             audio::init(cx);
             channel::init(&app_state.client, app_state.user_store.clone(), cx);
-            call::init(app_state.client.clone(), app_state.user_store.clone(), cx);
             notifications::init(app_state.client.clone(), app_state.user_store.clone(), cx);
             workspace::init(app_state.clone(), cx);
             release_channel::init(Version::new(0, 0, 0), cx);
             command_palette::init(cx);
             editor::init(cx);
-            collab_ui::init(&app_state, cx);
+            title_bar::init(cx);
             git_ui::init(cx);
             project_panel::init(cx);
             outline_panel::init(cx);
@@ -6407,22 +6401,11 @@ mod tests {
                 app_state.user_store.clone(),
                 cx,
             );
-            language_models::init(app_state.user_store.clone(), app_state.client.clone(), cx);
             web_search::init(cx);
-            web_search_providers::init(app_state.client.clone(), app_state.user_store.clone(), cx);
-            let prompt_builder = PromptBuilder::load(app_state.fs.clone(), false, cx);
             project::AgentRegistryStore::init_global(
                 cx,
                 app_state.fs.clone(),
                 app_state.client.http_client(),
-            );
-            agent_ui::init(
-                app_state.fs.clone(),
-                prompt_builder,
-                app_state.languages.clone(),
-                true,
-                false,
-                cx,
             );
 
             repl::init(app_state.fs.clone(), cx);
@@ -6432,7 +6415,6 @@ mod tests {
                 &app_state.client.clone().into(),
             );
             project::debugger::dap_store::DapStore::init(&app_state.client.clone().into(), cx);
-            debugger_ui::init(cx);
             initialize_workspace(app_state.clone(), cx);
             search::init(cx);
             lsp_locations::init(cx);
@@ -6694,17 +6676,18 @@ mod tests {
     async fn test_disable_ai_filters_keybindings(cx: &mut gpui::TestAppContext) {
         let _app_state = init_keymap_test(cx);
 
-        // With AI enabled, the default keymap should include the assistant
-        // bindings that intercept e.g. ctrl-enter in the editor.
+        // xed does not compile the AI crates, so their default bindings are skipped
+        // even while AI is enabled.
         cx.update(load_default_keymap);
         cx.update(|cx| {
             let keymap = cx.key_bindings();
             let keymap = keymap.borrow();
-            let has_ai_binding = keymap.bindings().any(|binding| is_ai_keybinding(binding));
-            assert!(
-                has_ai_binding,
-                "expected AI-namespaced bindings in the default keymap before disabling AI"
-            );
+            if let Some(binding) = keymap.bindings().find(|b| is_ai_keybinding(b)) {
+                panic!(
+                    "expected no AI-namespaced default bindings in xed, but found `{}`",
+                    binding.action().name()
+                );
+            }
         });
 
         cx.update(|cx| {
@@ -8383,8 +8366,8 @@ mod tests {
         cx.update(|cx| reload_keymaps(cx, Vec::new()));
         cx.update(|cx| {
             assert!(
-                has_view_item(cx, "Agent Panel"),
-                "expected Agent Panel in the View menu when AI is enabled"
+                !has_view_item(cx, "Agent Panel"),
+                "xed has no Agent Panel, even with AI enabled"
             );
             assert!(
                 has_view_item(cx, "Diagnostics"),
@@ -8423,8 +8406,8 @@ mod tests {
         cx.update(|cx| reload_keymaps(cx, Vec::new()));
         cx.update(|cx| {
             assert!(
-                has_view_item(cx, "Agent Panel"),
-                "expected Agent Panel back in the View menu after re-enabling AI"
+                !has_view_item(cx, "Agent Panel"),
+                "xed has no Agent Panel, even after re-enabling AI"
             );
             assert!(
                 has_view_item(cx, "Diagnostics"),
@@ -8440,8 +8423,8 @@ mod tests {
         cx.update(|cx| reload_keymaps(cx, Vec::new()));
         cx.update(|cx| {
             assert!(
-                has_view_item(cx, "Agent Panel"),
-                "expected Agent Panel before disabling AI"
+                !has_view_item(cx, "Agent Panel"),
+                "xed has no Agent Panel, even before disabling AI"
             );
             assert!(
                 has_view_item(cx, "Diagnostics"),
@@ -8507,8 +8490,8 @@ mod tests {
 
         cx.update(|cx| {
             assert!(
-                has_view_item(cx, "Agent Panel"),
-                "expected Agent Panel added back even though the keymap file is malformed"
+                !has_view_item(cx, "Agent Panel"),
+                "xed has no Agent Panel, even after re-enabling AI with a malformed keymap"
             );
             assert!(
                 has_view_item(cx, "Diagnostics"),

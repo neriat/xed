@@ -233,6 +233,7 @@ impl OpenRequest {
             url::form_urlencoded::parse(query.as_bytes())
                 .find_map(|(key, value)| (key == "prompt").then_some(value))
                 .map(|prompt| prompt.into_owned())
+                .filter(|prompt| !prompt.is_empty())
         });
         self.kind = Some(OpenRequestKind::AgentPanel {
             external_source_prompt,
@@ -1664,7 +1665,7 @@ mod tests {
         let result = cx.update(|cx| {
             OpenRequest::parse(
                 RawOpenRequest {
-                    urls: vec!["xed://skill?data=!!!notbase64".into()],
+                    urls: vec![format!("{}!!!notbase64", agent_skills::SKILL_SHARE_LINK_PREFIX)],
                     ..Default::default()
                 },
                 cx,
@@ -1701,9 +1702,7 @@ mod tests {
                 external_source_prompt,
             }) => {
                 assert_eq!(
-                    external_source_prompt
-                        .as_ref()
-                        .map(ExternalSourcePrompt::as_str),
+                    external_source_prompt.as_deref(),
                     Some("Write me a script\nThanks")
                 );
             }
@@ -1731,9 +1730,7 @@ mod tests {
                 external_source_prompt,
             }) => {
                 assert_eq!(
-                    external_source_prompt
-                        .as_ref()
-                        .map(ExternalSourcePrompt::as_str),
+                    external_source_prompt.as_deref(),
                     Some("hello")
                 );
             }

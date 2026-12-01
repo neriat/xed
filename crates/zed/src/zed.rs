@@ -2352,47 +2352,17 @@ fn open_worktree_setup_tasks_file(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
-    // Kept harmless on purpose: tasks with the `create_worktree` hook run automatically
-    // when a worktree is created, so the example must be safe to save unedited.
-    const WORKTREE_SETUP_TASK_EXAMPLE: &str = r#"  {
-    // Runs automatically after Zed creates a new git worktree.
-    // $ZED_WORKTREE_ROOT is the new worktree's root directory, and
-    // $ZED_MAIN_GIT_WORKTREE is the original repository's working directory.
-    "label": "Set up new worktree",
-    "command": "echo \"Setting up $ZED_WORKTREE_ROOT — edit this command\"",
-    "cwd": "$ZED_WORKTREE_ROOT",
-    "hooks": ["create_worktree"]
-  }"#;
-
-    let Some(open_task) = open_local_file(
+    // xed has no tasks_ui to insert an example into an existing tasks file; a new
+    // file is still seeded with one, and an existing file is just opened.
+    if let Some(open_task) = open_local_file(
         workspace,
         local_tasks_file_relative_path(),
         settings::initial_worktree_setup_tasks_content(),
         window,
         cx,
-    ) else {
-        return;
-    };
-
-    cx.spawn_in(window, async move |_, cx| {
-        let editor = open_task.await?;
-        editor.update_in(cx, |editor, window, cx| {
-            // Skip insertion if the file already mentions the hook (even in a comment,
-            // like the seeded template's example — uncommenting it beats duplicating it).
-            // `create_git_worktree` is a serde alias for the same hook.
-            let text = editor.text(cx);
-            if text.contains("create_worktree") || text.contains("create_git_worktree") {
-                return anyhow::Ok(());
-            }
-            tasks_ui::insert_task_json_into_editor(
-                editor,
-                WORKTREE_SETUP_TASK_EXAMPLE.to_string(),
-                window,
-                cx,
-            )
-        })?
-    })
-    .detach_and_log_err(cx);
+    ) {
+        open_task.detach_and_log_err(cx);
+    }
 }
 
 fn open_project_debug_tasks_file(
@@ -6116,7 +6086,6 @@ mod tests {
                 "highlights_tree_view",
                 "icon_theme_selector",
                 "image_viewer",
-                "journal",
                 "keymap_editor",
                 "keystroke_input",
                 "language_selector",
@@ -6374,7 +6343,6 @@ mod tests {
 
             repl::init(app_state.fs.clone(), cx);
             repl::notebook::init(cx);
-            tasks_ui::init(cx);
             project::debugger::breakpoint_store::BreakpointStore::init(
                 &app_state.client.clone().into(),
             );

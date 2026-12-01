@@ -768,8 +768,9 @@
   "gutter": {
     // Whether to show line numbers in the gutter.
     "line_numbers": true,
-    // Whether to show runnables buttons in the gutter.
-    "runnables": true,
+    // Whether to show runnables buttons in the gutter. Off in xed, which has no
+    // task UI; clicking one runs the task in a terminal.
+    "runnables": false,
     // Whether to show bookmarks in the gutter.
     "bookmarks": true,
     // Whether to show breakpoints in the gutter.

@@ -22827,7 +22827,6 @@ name = "zed"
 version = "0.0.1"
 dependencies = [
  "activity_indicator",
- "agent-client-protocol",
  "agent_settings",
  "agent_skills",
  "anyhow",
@@ -22878,7 +22877,6 @@ dependencies = [
  "inspector_ui",
  "install_cli",
  "itertools 0.14.0",
- "journal",
  "json_schema_store",
  "keymap_editor",
  "language",
@@ -22944,7 +22942,6 @@ dependencies = [
  "system_specs",
  "tab_switcher",
  "tabular_data_preview",
- "tasks_ui",
  "telemetry",
  "tempfile",
  "terminal_view",

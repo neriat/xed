@@ -59,7 +59,6 @@ required-features = ["visual-tests"]
 
 [dependencies]
 activity_indicator.workspace = true
-agent-client-protocol.workspace = true
 agent_settings.workspace = true
 agent_skills.workspace = true
 anyhow.workspace = true
@@ -120,7 +119,6 @@ pdf_viewer.workspace = true
 input_latency_ui.workspace = true
 inspector_ui.workspace = true
 install_cli.workspace = true
-journal.workspace = true
 json_schema_store.workspace = true
 keymap_editor.workspace = true
 language.workspace = true
@@ -177,7 +175,6 @@ snippets_ui.workspace = true
 svg_preview.workspace = true
 sysinfo.workspace = true
 tab_switcher.workspace = true
-tasks_ui.workspace = true
 telemetry.workspace = true
 terminal_view.workspace = true
 theme.workspace = true

@@ -8504,12 +8504,7 @@ mod tests {
 
     async fn init_startup_test(cx: &mut TestAppContext) -> Arc<AppState> {
         cx.update(|cx| cx.set_global(db::AppDatabase::test_new()));
-        let app_state = init_test(cx);
-        cx.update(|cx| db::kvp::KeyValueStore::global(cx))
-            .write_kvp(onboarding::FIRST_OPEN.to_owned(), "false".to_owned())
-            .await
-            .unwrap();
-        app_state
+        init_test(cx)
     }
 
     async fn restart_startup_test_session(app_state: &Arc<AppState>, cx: &mut TestAppContext) {

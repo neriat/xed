@@ -1,7 +1,7 @@
 //! Checks xed's GitHub releases and offers to open the release page when a newer
 //! build is published. It never downloads or installs anything.
 
-use std::{cmp::Ordering, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result};
 use auto_update::AutoUpdateSetting;
@@ -23,50 +23,25 @@ const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/neriat/xed/releas
 const RELEASES_PAGE_URL: &str = "https://github.com/neriat/xed/releases";
 const STARTUP_DELAY: Duration = Duration::from_secs(15);
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
-const TAG_SEPARATOR: &str = "-xed.";
+const TAG_PREFIX: &str = "xed-v";
 
-/// The upstream Zed version plus the number of xed commits on top of it, tagged
-/// on GitHub as `v{upstream}-xed.{build}`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct XedVersion {
-    upstream: Version,
-    build: u32,
-}
+/// Xed's own version (`crates/zed/Cargo.toml`), tagged on GitHub as `xed-v{version}`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct XedVersion(Version);
 
 impl XedVersion {
     pub fn current() -> Option<Self> {
-        Some(Self {
-            upstream: env!("CARGO_PKG_VERSION").parse().ok()?,
-            build: option_env!("XED_BUILD_NUMBER")?.parse().ok()?,
-        })
+        env!("CARGO_PKG_VERSION").parse().ok().map(Self)
     }
 
     pub fn from_tag(tag: &str) -> Option<Self> {
-        let (upstream, build) = tag.strip_prefix('v')?.split_once(TAG_SEPARATOR)?;
-        Some(Self {
-            upstream: upstream.parse().ok()?,
-            build: build.parse().ok()?,
-        })
+        tag.strip_prefix(TAG_PREFIX)?.parse().ok().map(Self)
     }
 }
 
 impl std::fmt::Display for XedVersion {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}{TAG_SEPARATOR}{}", self.upstream, self.build)
-    }
-}
-
-impl PartialOrd for XedVersion {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for XedVersion {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.upstream
-            .cmp(&other.upstream)
-            .then(self.build.cmp(&other.build))
+        self.0.fmt(f)
     }
 }
 
@@ -212,22 +187,18 @@ mod tests {
 
     #[test]
     fn parses_release_tags() {
-        let version = XedVersion::from_tag("v1.30.2-xed.68").expect("valid tag");
-        assert_eq!(version.to_string(), "1.30.2-xed.68");
-        assert_eq!(XedVersion::from_tag("1.30.2-xed.68"), None);
-        assert_eq!(XedVersion::from_tag("v1.30.2"), None);
-        assert_eq!(XedVersion::from_tag("v1.30.2-xed.abc"), None);
+        let version = XedVersion::from_tag("xed-v0.0.1").expect("valid tag");
+        assert_eq!(version.to_string(), "0.0.1");
+        assert_eq!(XedVersion::from_tag("v0.0.1"), None);
+        assert_eq!(XedVersion::from_tag("v1.30.2-xed.68"), None);
+        assert_eq!(XedVersion::from_tag("xed-vnext"), None);
     }
 
     #[test]
-    fn orders_by_upstream_then_build() {
+    fn orders_by_semver() {
         let tag = |tag| XedVersion::from_tag(tag).expect("valid tag");
-        assert!(tag("v1.30.2-xed.68") > tag("v1.30.2-xed.9"));
-        // A rebase onto a newer Zed release resets the build number but is still newer.
-        assert!(tag("v1.31.0-xed.3") > tag("v1.30.2-xed.68"));
-        assert_eq!(
-            tag("v1.30.2-xed.68").cmp(&tag("v1.30.2-xed.68")),
-            Ordering::Equal
-        );
+        assert!(tag("xed-v0.0.10") > tag("xed-v0.0.9"));
+        assert!(tag("xed-v0.1.0") > tag("xed-v0.0.10"));
+        assert!(XedVersion::current().is_some());
     }
 }

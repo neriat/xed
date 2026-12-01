@@ -113,6 +113,13 @@
     // The unit for image file sizes: "binary" (KiB, MiB) or decimal (KB, MB)
     "unit": "binary",
   },
+  "pdf_viewer": {
+    // Which engine renders PDF pages:
+    // "auto": Apple's built-in renderer on macOS, hayro elsewhere
+    // "native": Apple's built-in renderer (falls back to hayro off macOS)
+    // "hayro": the pure-Rust hayro renderer on every platform
+    "renderer": "auto",
+  },
   // Markdown preview settings
   "markdown_preview": {
     // The default font size for the markdown preview. Falls back to the UI font size if unset.

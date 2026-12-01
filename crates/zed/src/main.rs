@@ -2321,6 +2321,13 @@ fn check_for_conpty_dll() {
 fn install_backtrace_panic_hook() {
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        // The default hook only writes to stderr, which nobody sees for a bundled
+        // app, so record the panic in Xed.log as well.
+        log::error!(
+            "panic: {info}\n{}",
+            std::backtrace::Backtrace::force_capture()
+        );
+        log::logger().flush();
         // SAFETY: the process is about to exit; no other thread reads the environment
         // concurrently in a way that matters here.
         unsafe { env::set_var("RUST_BACKTRACE", "1") };

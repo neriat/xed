@@ -11,6 +11,9 @@ cd "$(dirname "$0")/.."
 INSTALL=false
 [[ "${1:-}" == "--install" ]] && INSTALL=true
 
+# Help > View Dependency Licenses shows this file; it is embedded at build time.
+script/generate-licenses
+
 CARGO_INCREMENTAL=0 cargo build --profile xed -p zed -p cli
 
 APP=target/Xed.app

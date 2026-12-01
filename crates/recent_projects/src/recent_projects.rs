@@ -205,7 +205,93 @@ pub(crate) fn default_open_in_new_window(cx: &App) -> bool {
     )
 }
 
+/// xed doesn't offer remote development (SSH, WSL) or dev containers. Their code
+/// stays compiled to keep the diff against upstream small, but nothing that
+/// opens them is registered or shown.
+pub(crate) const XED_REMOTE_DEVELOPMENT: bool = false;
+
+/// Drops remote projects (saved by an earlier Zed) from a recent-projects list,
+/// since xed can't open them.
+pub(crate) fn without_remote(mut workspaces: Vec<RecentWorkspace>) -> Vec<RecentWorkspace> {
+    if !XED_REMOTE_DEVELOPMENT {
+        workspaces
+            .retain(|workspace| matches!(workspace.location, SerializedWorkspaceLocation::Local));
+    }
+    workspaces
+}
+
 pub fn init(cx: &mut App) {
+    if XED_REMOTE_DEVELOPMENT {
+        init_remote_development(cx);
+    }
+    cx.on_action(|open_recent: &OpenRecent, cx| {
+        let create_new_window = open_recent.create_new_window;
+
+        match cx
+            .active_window()
+            .and_then(|w| w.downcast::<MultiWorkspace>())
+        {
+            Some(multi_workspace) => {
+                cx.defer(move |cx| {
+                    multi_workspace
+                        .update(cx, |multi_workspace, window, cx| {
+                            let window_project_groups: Vec<ProjectGroupKey> =
+                                multi_workspace.project_group_keys();
+
+                            let workspace = multi_workspace.workspace().clone();
+                            workspace.update(cx, |workspace, cx| {
+                                let Some(recent_projects) =
+                                    workspace.active_modal::<RecentProjects>(cx)
+                                else {
+                                    let focus_handle = workspace.focus_handle(cx);
+                                    RecentProjects::open(
+                                        workspace,
+                                        create_new_window,
+                                        window_project_groups,
+                                        window,
+                                        focus_handle,
+                                        cx,
+                                    );
+                                    return;
+                                };
+
+                                recent_projects.update(cx, |recent_projects, cx| {
+                                    recent_projects
+                                        .picker
+                                        .update(cx, |picker, cx| picker.cycle_selection(window, cx))
+                                });
+                            });
+                        })
+                        .log_err();
+                });
+            }
+            None => {
+                with_active_or_new_workspace(cx, move |workspace, window, cx| {
+                    let Some(recent_projects) = workspace.active_modal::<RecentProjects>(cx) else {
+                        let focus_handle = workspace.focus_handle(cx);
+                        RecentProjects::open(
+                            workspace,
+                            create_new_window,
+                            Vec::new(),
+                            window,
+                            focus_handle,
+                            cx,
+                        );
+                        return;
+                    };
+
+                    recent_projects.update(cx, |recent_projects, cx| {
+                        recent_projects
+                            .picker
+                            .update(cx, |picker, cx| picker.cycle_selection(window, cx))
+                    });
+                });
+            }
+        }
+    });
+}
+
+fn init_remote_development(cx: &mut App) {
     #[cfg(target_os = "windows")]
     cx.on_action(|open_wsl: &zed_actions::wsl_actions::OpenFolderInWsl, cx| {
         let create_new_window = open_wsl
@@ -342,71 +428,6 @@ pub fn init(cx: &mut App) {
         });
     });
 
-    cx.on_action(|open_recent: &OpenRecent, cx| {
-        let create_new_window = open_recent.create_new_window;
-
-        match cx
-            .active_window()
-            .and_then(|w| w.downcast::<MultiWorkspace>())
-        {
-            Some(multi_workspace) => {
-                cx.defer(move |cx| {
-                    multi_workspace
-                        .update(cx, |multi_workspace, window, cx| {
-                            let window_project_groups: Vec<ProjectGroupKey> =
-                                multi_workspace.project_group_keys();
-
-                            let workspace = multi_workspace.workspace().clone();
-                            workspace.update(cx, |workspace, cx| {
-                                let Some(recent_projects) =
-                                    workspace.active_modal::<RecentProjects>(cx)
-                                else {
-                                    let focus_handle = workspace.focus_handle(cx);
-                                    RecentProjects::open(
-                                        workspace,
-                                        create_new_window,
-                                        window_project_groups,
-                                        window,
-                                        focus_handle,
-                                        cx,
-                                    );
-                                    return;
-                                };
-
-                                recent_projects.update(cx, |recent_projects, cx| {
-                                    recent_projects
-                                        .picker
-                                        .update(cx, |picker, cx| picker.cycle_selection(window, cx))
-                                });
-                            });
-                        })
-                        .log_err();
-                });
-            }
-            None => {
-                with_active_or_new_workspace(cx, move |workspace, window, cx| {
-                    let Some(recent_projects) = workspace.active_modal::<RecentProjects>(cx) else {
-                        let focus_handle = workspace.focus_handle(cx);
-                        RecentProjects::open(
-                            workspace,
-                            create_new_window,
-                            Vec::new(),
-                            window,
-                            focus_handle,
-                            cx,
-                        );
-                        return;
-                    };
-
-                    recent_projects.update(cx, |recent_projects, cx| {
-                        recent_projects
-                            .picker
-                            .update(cx, |picker, cx| picker.cycle_selection(window, cx))
-                    });
-                });
-            }
-        }
-    });
     cx.on_action(|open_remote: &OpenRemote, cx| {
         let from_existing_connection = open_remote.from_existing_connection;
         let create_new_window = open_remote
@@ -816,7 +837,7 @@ impl RecentProjectsDelegate {
     }
 
     pub fn set_workspaces(&mut self, workspaces: Vec<RecentWorkspace>) {
-        self.workspaces = workspaces;
+        self.workspaces = without_remote(workspaces);
     }
 
     fn filtered_entries_include_remote_project(&self) -> bool {
@@ -1641,36 +1662,38 @@ impl PickerDelegate for RecentProjectsDelegate {
                                 }
                             })
                     })
-                    .child(
-                        ButtonLike::new("open_remote_folder")
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .gap_1()
-                                    .justify_between()
-                                    .child(Label::new("Open Remote Folder"))
-                                    .child(KeyBinding::for_action(
-                                        &OpenRemote {
-                                            from_existing_connection: false,
-                                            create_new_window: Some(self.create_new_window),
-                                        },
-                                        cx,
-                                    )),
-                            )
-                            .on_click({
-                                let create_new_window = self.create_new_window;
-                                move |_, window, cx| {
-                                    window.dispatch_action(
-                                        OpenRemote {
-                                            from_existing_connection: false,
-                                            create_new_window: Some(create_new_window),
-                                        }
-                                        .boxed_clone(),
-                                        cx,
-                                    )
-                                }
-                            }),
-                    )
+                    .when(XED_REMOTE_DEVELOPMENT, |this| {
+                        this.child(
+                            ButtonLike::new("open_remote_folder")
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .gap_1()
+                                        .justify_between()
+                                        .child(Label::new("Open Remote Folder"))
+                                        .child(KeyBinding::for_action(
+                                            &OpenRemote {
+                                                from_existing_connection: false,
+                                                create_new_window: Some(self.create_new_window),
+                                            },
+                                            cx,
+                                        )),
+                                )
+                                .on_click({
+                                    let create_new_window = self.create_new_window;
+                                    move |_, window, cx| {
+                                        window.dispatch_action(
+                                            OpenRemote {
+                                                from_existing_connection: false,
+                                                create_new_window: Some(create_new_window),
+                                            }
+                                            .boxed_clone(),
+                                            cx,
+                                        )
+                                    }
+                                }),
+                        )
+                    })
                     .into_any(),
             );
         }
@@ -1890,14 +1913,16 @@ impl PickerDelegate for RecentProjectsDelegate {
                                                     }
                                                 },
                                             )
-                                            .action(
-                                                "Open Remote Folder",
-                                                OpenRemote {
-                                                    from_existing_connection: false,
-                                                    create_new_window: Some(create_new_window),
-                                                }
-                                                .boxed_clone(),
-                                            )
+                                            .when(XED_REMOTE_DEVELOPMENT, |this| {
+                                                this.action(
+                                                    "Open Remote Folder",
+                                                    OpenRemote {
+                                                        from_existing_connection: false,
+                                                        create_new_window: Some(create_new_window),
+                                                    }
+                                                    .boxed_clone(),
+                                                )
+                                            })
                                     }
                                 }))
                             }
@@ -2747,128 +2772,6 @@ mod tests {
 
         draw(cx);
         assert_pinned_to_bottom(&picker, cx, "after redraw");
-    }
-
-    #[gpui::test]
-    async fn test_open_dev_container_action_with_single_config(cx: &mut TestAppContext) {
-        let app_state = init_test(cx);
-
-        app_state
-            .fs
-            .as_fake()
-            .insert_tree(
-                path!("/project"),
-                json!({
-                    ".devcontainer": {
-                        "devcontainer.json": "{}"
-                    },
-                    "src": {
-                        "main.rs": "fn main() {}"
-                    }
-                }),
-            )
-            .await;
-
-        // Open a file path (not a directory) so that the worktree root is a
-        // file. This means `active_project_directory` returns `None`, which
-        // causes `DevContainerContext::from_workspace` to return `None`,
-        // preventing `open_dev_container` from spawning real I/O (docker
-        // commands, shell environment loading) that is incompatible with the
-        // test scheduler. The modal is still created and the re-entrancy
-        // guard that this test validates is still exercised.
-        cx.update(|cx| {
-            open_paths(
-                &[PathBuf::from(path!("/project/src/main.rs"))],
-                app_state,
-                workspace::OpenOptions::default(),
-                cx,
-            )
-        })
-        .await
-        .unwrap();
-
-        assert_eq!(cx.update(|cx| cx.windows().len()), 1);
-        let multi_workspace = cx.update(|cx| cx.windows()[0].downcast::<MultiWorkspace>().unwrap());
-
-        cx.run_until_parked();
-
-        // This dispatch triggers with_active_or_new_workspace -> MultiWorkspace::update
-        // -> Workspace::update -> toggle_modal -> new_dev_container.
-        // Before the fix, this panicked with "cannot read workspace::Workspace while
-        // it is already being updated" because new_dev_container and open_dev_container
-        // tried to read the Workspace entity through a WeakEntity handle while it was
-        // already leased by the outer update.
-        cx.dispatch_action(*multi_workspace, OpenDevContainer);
-
-        multi_workspace
-            .update(cx, |multi_workspace, _, cx| {
-                let modal = multi_workspace
-                    .workspace()
-                    .read(cx)
-                    .active_modal::<RemoteServerProjects>(cx);
-                assert!(
-                    modal.is_some(),
-                    "Dev container modal should be open after dispatching OpenDevContainer"
-                );
-            })
-            .unwrap();
-    }
-
-    #[gpui::test]
-    async fn test_open_dev_container_action_with_multiple_configs(cx: &mut TestAppContext) {
-        let app_state = init_test(cx);
-
-        app_state
-            .fs
-            .as_fake()
-            .insert_tree(
-                path!("/project"),
-                json!({
-                    ".devcontainer": {
-                        "rust": {
-                            "devcontainer.json": "{}"
-                        },
-                        "python": {
-                            "devcontainer.json": "{}"
-                        }
-                    },
-                    "src": {
-                        "main.rs": "fn main() {}"
-                    }
-                }),
-            )
-            .await;
-
-        cx.update(|cx| {
-            open_paths(
-                &[PathBuf::from(path!("/project"))],
-                app_state,
-                workspace::OpenOptions::default(),
-                cx,
-            )
-        })
-        .await
-        .unwrap();
-
-        assert_eq!(cx.update(|cx| cx.windows().len()), 1);
-        let multi_workspace = cx.update(|cx| cx.windows()[0].downcast::<MultiWorkspace>().unwrap());
-
-        cx.run_until_parked();
-
-        cx.dispatch_action(*multi_workspace, OpenDevContainer);
-
-        multi_workspace
-            .update(cx, |multi_workspace, _, cx| {
-                let modal = multi_workspace
-                    .workspace()
-                    .read(cx)
-                    .active_modal::<RemoteServerProjects>(cx);
-                assert!(
-                    modal.is_some(),
-                    "Dev container modal should be open after dispatching OpenDevContainer with multiple configs"
-                );
-            })
-            .unwrap();
     }
 
     #[gpui::test]

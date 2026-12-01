@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Build a minimal, ad-hoc signed Xed.app from the `xed` cargo profile.
+#
+#   script/xed-bundle            # build + bundle into target/Xed.app
+#   script/xed-bundle --install  # ...and copy to /Applications, link `xd` CLI
+#
+# Unlike script/bundle-mac this skips notarization, dSYMs and the remote server.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+INSTALL=false
+[[ "${1:-}" == "--install" ]] && INSTALL=true
+
+CARGO_INCREMENTAL=0 cargo build --profile xed -p zed -p cli
+
+APP=target/Xed.app
+VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/zed/Cargo.toml | head -1)
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+
+cp target/xed/xed "$APP/Contents/MacOS/xed"
+cp target/xed/cli "$APP/Contents/MacOS/cli"
+cp crates/zed/resources/Document.icns "$APP/Contents/Resources/Document.icns"
+
+# App icon (.icns) from the PNGs.
+ICONSET=$(mktemp -d)/AppIcon.iconset
+mkdir -p "$ICONSET"
+SRC=crates/zed/resources/app-icon-preview@2x.png
+for size in 16 32 128 256 512; do
+  sips -z $size $size "$SRC" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+  sips -z $((size * 2)) $((size * 2)) "$SRC" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+
+{
+  cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleDisplayName</key><string>Xed</string>
+  <key>CFBundleName</key><string>Xed</string>
+  <key>CFBundleExecutable</key><string>xed</string>
+  <key>CFBundleIdentifier</key><string>dev.xed.Xed</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+  <key>CFBundleVersion</key><string>${VERSION}</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>Xed</string>
+      <key>CFBundleURLSchemes</key><array><string>xed</string></array>
+    </dict>
+  </array>
+EOF
+  sed 's/Zed/Xed/g' crates/zed/resources/info/DocumentTypes.plist
+  sed 's/Zed/Xed/g' crates/zed/resources/info/Permissions.plist
+  cat <<EOF
+</dict>
+</plist>
+EOF
+} > "$APP/Contents/Info.plist"
+plutil -lint "$APP/Contents/Info.plist" >/dev/null
+
+codesign --force --deep --sign - \
+  --entitlements crates/zed/resources/zed.entitlements "$APP" 2>/dev/null
+echo "Bundled $APP ($VERSION)"
+
+if $INSTALL; then
+  rm -rf /Applications/Xed.app
+  cp -R "$APP" /Applications/Xed.app
+  mkdir -p "$HOME/.local/bin"
+  ln -sf /Applications/Xed.app/Contents/MacOS/cli "$HOME/.local/bin/xd"
+  echo "Installed /Applications/Xed.app; CLI: ~/.local/bin/xd"
+fi

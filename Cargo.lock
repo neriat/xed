@@ -13725,6 +13725,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "portal"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "editor",
+ "gpui",
+ "log",
+ "menu",
+ "paths",
+ "platform_title_bar",
+ "serde",
+ "serde_json",
+ "smol",
+ "theme",
+ "ui",
+ "util",
+ "workspace",
+]
+
+[[package]]
 name = "postage"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -22617,6 +22637,7 @@ dependencies = [
  "paths",
  "picker",
  "pkg-config",
+ "portal",
  "pretty_assertions",
  "profiling",
  "project",

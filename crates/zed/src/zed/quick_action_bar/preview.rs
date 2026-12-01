@@ -1,4 +1,4 @@
-use editor::{Editor, MultiBuffer};
+use editor::Editor;
 use gpui::{AnyElement, Entity, Modifiers};
 use markdown_preview::markdown_preview_view::MarkdownPreviewView;
 use svg_preview::svg_preview_view::SvgPreviewView;
@@ -9,7 +9,7 @@ use super::QuickActionBar;
 
 enum PreviewTarget {
     Markdown(Entity<Editor>),
-    Svg(Entity<MultiBuffer>),
+    Svg(Entity<Editor>),
     TabularData(Entity<Editor>),
 }
 
@@ -25,10 +25,10 @@ impl QuickActionBar {
             && MarkdownPreviewView::is_markdown_file(editor, cx)
         {
             PreviewTarget::Markdown(editor.clone())
-        } else if let Some(buffer) = active_item.act_as::<MultiBuffer>(cx)
-            && SvgPreviewView::is_svg_file(&buffer, cx)
+        } else if let Some(editor) = &editor
+            && SvgPreviewView::is_svg_editor(editor, cx)
         {
-            PreviewTarget::Svg(buffer)
+            PreviewTarget::Svg(editor.clone())
         } else if let Some(editor) = editor
             && TabularDataPreviewPane::is_tabular_data_file(&editor, cx)
         {
@@ -100,15 +100,15 @@ impl QuickActionBar {
                                     );
                                 }
                             }
-                            PreviewTarget::Svg(buffer) => {
-                                let buffer = buffer.clone();
+                            PreviewTarget::Svg(editor) => {
+                                let editor = editor.clone();
                                 if open_to_the_side {
                                     SvgPreviewView::open_preview_to_the_side_of_pane(
-                                        workspace, buffer, pane, window, cx,
+                                        workspace, editor, pane, window, cx,
                                     );
                                 } else {
                                     SvgPreviewView::open_preview_in_pane(
-                                        workspace, buffer, pane, window, cx,
+                                        workspace, editor, pane, window, cx,
                                     );
                                 }
                             }

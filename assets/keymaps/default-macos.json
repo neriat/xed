@@ -1522,6 +1522,12 @@
     },
   },
   {
+    "context": "SvgPreview",
+    "bindings": {
+      "cmd-shift-v": "svg::CloseAndReturnToEditor",
+    },
+  },
+  {
     "context": "KeymapEditor",
     "use_key_equivalents": true,
     "bindings": {

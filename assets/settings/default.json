@@ -120,6 +120,12 @@
     // "hayro": the pure-Rust hayro renderer on every platform
     "renderer": "auto",
   },
+  // SVG preview settings
+  "svg_preview": {
+    // Whether to open SVG files in the rendered preview. Switch to the text
+    // editor with the preview's Edit button or `svg::CloseAndReturnToEditor`.
+    "open_svg_files_in_preview": true,
+  },
   // Markdown preview settings
   "markdown_preview": {
     // The default font size for the markdown preview. Falls back to the UI font size if unset.

@@ -1433,6 +1433,12 @@
     },
   },
   {
+    "context": "SvgPreview",
+    "bindings": {
+      "ctrl-shift-v": "svg::CloseAndReturnToEditor",
+    },
+  },
+  {
     "context": "KeymapEditor",
     "use_key_equivalents": true,
     "bindings": {

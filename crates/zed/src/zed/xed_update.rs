@@ -131,10 +131,7 @@ fn check(http_client: Arc<HttpClientWithUrl>, kind: CheckKind, cx: &mut App) {
             .await;
         cx.update(|cx| match result {
             Ok(release) if release.version > current => notify(
-                format!(
-                    "Xed {} is available (you have {current}).",
-                    release.version
-                ),
+                format!("Xed {} is available (you have {current}).", release.version),
                 Some(release.url),
                 cx,
             ),
@@ -228,6 +225,9 @@ mod tests {
         assert!(tag("v1.30.2-xed.68") > tag("v1.30.2-xed.9"));
         // A rebase onto a newer Zed release resets the build number but is still newer.
         assert!(tag("v1.31.0-xed.3") > tag("v1.30.2-xed.68"));
-        assert_eq!(tag("v1.30.2-xed.68").cmp(&tag("v1.30.2-xed.68")), Ordering::Equal);
+        assert_eq!(
+            tag("v1.30.2-xed.68").cmp(&tag("v1.30.2-xed.68")),
+            Ordering::Equal
+        );
     }
 }

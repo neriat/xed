@@ -1665,7 +1665,10 @@ mod tests {
         let result = cx.update(|cx| {
             OpenRequest::parse(
                 RawOpenRequest {
-                    urls: vec![format!("{}!!!notbase64", agent_skills::SKILL_SHARE_LINK_PREFIX)],
+                    urls: vec![format!(
+                        "{}!!!notbase64",
+                        agent_skills::SKILL_SHARE_LINK_PREFIX
+                    )],
                     ..Default::default()
                 },
                 cx,
@@ -1729,10 +1732,7 @@ mod tests {
             Some(OpenRequestKind::AgentPanel {
                 external_source_prompt,
             }) => {
-                assert_eq!(
-                    external_source_prompt.as_deref(),
-                    Some("hello")
-                );
+                assert_eq!(external_source_prompt.as_deref(), Some("hello"));
             }
             _ => panic!("Expected AgentPanel kind"),
         }

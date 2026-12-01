@@ -100,8 +100,8 @@ use {
     feature_flags::FeatureFlagAppExt as _,
     git_ui::project_diff::ProjectDiff,
     gpui::{
-        App, AppContext as _, Bounds, KeyBinding, Modifiers, VisualTestAppContext,
-        WindowBounds, WindowHandle, WindowOptions, point, px, size,
+        App, AppContext as _, Bounds, KeyBinding, Modifiers, VisualTestAppContext, WindowBounds,
+        WindowHandle, WindowOptions, point, px, size,
     },
     image::RgbaImage,
     project_panel::ProjectPanel,
@@ -124,7 +124,6 @@ mod constants {
 
     /// Baseline images are stored relative to this file
     pub const BASELINE_DIR: &str = "crates/zed/test_fixtures/visual_tests";
-
 
     /// Threshold for image comparison (0.0 to 1.0)
     /// Images must match at least this percentage to pass
@@ -1834,12 +1833,6 @@ import { AiPaneTabContext } from 'context';
     Ok(result)
 }
 
-
-
-
-
-
-
 #[cfg(target_os = "macos")]
 struct ErrorWrappingTestView;
 
@@ -1888,12 +1881,6 @@ impl gpui::Render for ErrorWrappingTestView {
             )
     }
 }
-
-
-
-
-
-
 
 #[cfg(target_os = "macos")]
 fn run_error_wrapping_visual_tests(
@@ -1946,7 +1933,3 @@ fn run_error_wrapping_visual_tests(
 
     Ok(test_result)
 }
-
-
-
-

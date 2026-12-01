@@ -66,7 +66,10 @@ fn main() {
 
     // xed: the number of commits on top of the upstream Zed tag is the xed build
     // number, used to compare this build against xed's GitHub releases.
-    let upstream_tag = format!("v{}", std::env::var("CARGO_PKG_VERSION").unwrap_or_default());
+    let upstream_tag = format!(
+        "v{}",
+        std::env::var("CARGO_PKG_VERSION").unwrap_or_default()
+    );
     if let Some(output) = Command::new("git")
         .args(["rev-list", "--count", &format!("{upstream_tag}..HEAD")])
         .output()

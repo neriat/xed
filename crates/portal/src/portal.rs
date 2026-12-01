@@ -193,18 +193,16 @@ impl Portal {
             })
             .collect();
         cx.spawn(async move |this, cx| {
-            // `git` calls block, so run them on the blocking thread pool rather
-            // than an executor thread.
-            let infos = smol::unblock(move || {
-                paths
-                    .into_iter()
-                    .map(|(path, worktree_status)| {
-                        let info = state::query_git(&path, worktree_status);
-                        (path, info)
-                    })
-                    .collect::<HashMap<_, _>>()
-            })
-            .await;
+            let infos = cx
+                .background_spawn(async move {
+                    let mut infos = HashMap::default();
+                    for (path, worktree_status) in paths {
+                        let info = state::query_git(&path, worktree_status).await;
+                        infos.insert(path, info);
+                    }
+                    infos
+                })
+                .await;
             this.update(cx, |this, cx| {
                 if this.git != infos {
                     this.git = infos;

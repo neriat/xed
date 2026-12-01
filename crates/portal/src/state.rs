@@ -3,7 +3,6 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub const UNSORTED_SECTION: &str = "Unsorted";
 
@@ -266,14 +265,17 @@ pub struct GitInfo {
     pub worktrees: Vec<WorktreeInfo>,
 }
 
-// Only called from `query_git`, which runs on the blocking thread pool.
-#[allow(clippy::disallowed_methods)]
-fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new("git")
+/// Runs git through Zed's process helper, which on macOS uses `posix_spawn`.
+/// (`std::process::Command` can fork in a multithreaded process and deadlock
+/// before `exec`.)
+async fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    let output = util::command::new_command("git")
         .arg("-C")
         .arg(dir)
         .args(args)
+        .stdin(util::command::Stdio::null())
         .output()
+        .await
         .ok()?;
     output
         .status
@@ -281,9 +283,9 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-fn branch_and_dirty(dir: &Path) -> Option<(Option<String>, bool)> {
+async fn branch_and_dirty(dir: &Path) -> Option<(Option<String>, bool)> {
     // `--branch` puts `## <branch>...` first; the rest are change lines.
-    let status = git(dir, &["status", "--porcelain=v1", "--branch", "--ignore-submodules"])?;
+    let status = git(dir, &["status", "--porcelain=v1", "--branch", "--ignore-submodules"]).await?;
     let mut lines = status.lines();
     let branch = lines.next().and_then(parse_branch_header);
     let dirty = lines.any(|line| !line.trim().is_empty());
@@ -325,32 +327,34 @@ pub fn parse_worktree_list(text: &str) -> Vec<(PathBuf, Option<String>)> {
     result
 }
 
-/// Queries git for a project path. Blocking; run on a background thread.
+/// Queries git for a project path.
 /// Dirty status of linked worktrees is only computed when `worktree_status`.
-pub fn query_git(dir: &Path, worktree_status: bool) -> GitInfo {
-    let Some((branch, dirty)) = branch_and_dirty(dir) else {
+pub async fn query_git(dir: &Path, worktree_status: bool) -> GitInfo {
+    let Some((branch, dirty)) = branch_and_dirty(dir).await else {
         return GitInfo::default();
     };
     let canonical = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-    let worktrees = git(dir, &["worktree", "list", "--porcelain"])
+    let listed = git(dir, &["worktree", "list", "--porcelain"])
+        .await
         .map(|text| parse_worktree_list(&text))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(path, _)| {
-            let path = path.canonicalize().unwrap_or_else(|_| path.clone());
-            path != canonical
-        })
-        .map(|(path, branch)| {
-            let dirty = worktree_status
-                && path.exists()
-                && branch_and_dirty(&path).is_some_and(|(_, dirty)| dirty);
-            WorktreeInfo {
-                path,
-                branch,
-                dirty,
-            }
-        })
-        .collect();
+        .unwrap_or_default();
+    let mut worktrees = Vec::new();
+    for (path, branch) in listed {
+        let resolved = path.canonicalize().unwrap_or_else(|_| path.clone());
+        if resolved == canonical {
+            continue;
+        }
+        let dirty = worktree_status
+            && path.exists()
+            && branch_and_dirty(&path)
+                .await
+                .is_some_and(|(_, dirty)| dirty);
+        worktrees.push(WorktreeInfo {
+            path,
+            branch,
+            dirty,
+        });
+    }
     GitInfo {
         is_repo: true,
         branch,

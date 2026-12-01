@@ -13737,7 +13737,6 @@ dependencies = [
  "platform_title_bar",
  "serde",
  "serde_json",
- "smol",
  "theme",
  "ui",
  "util",

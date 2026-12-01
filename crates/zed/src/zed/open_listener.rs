@@ -1,6 +1,5 @@
 use crate::handle_open_request;
 use crate::restore_or_create_workspace;
-use agent_ui::ExternalSourcePrompt;
 use anyhow::{Context as _, Result, anyhow};
 use cli::{CliRequest, CliResponse, CliResponseSink};
 use cli::{IpcHandshake, ipc};
@@ -58,7 +57,7 @@ pub enum OpenRequestKind {
         extension_id: String,
     },
     AgentPanel {
-        external_source_prompt: Option<ExternalSourcePrompt>,
+        external_source_prompt: Option<String>,
     },
     InstallSkill {
         /// Full `SKILL.md` contents embedded in a `zed://skill` share link.
@@ -233,7 +232,7 @@ impl OpenRequest {
         let external_source_prompt = agent_path.strip_prefix('?').and_then(|query| {
             url::form_urlencoded::parse(query.as_bytes())
                 .find_map(|(key, value)| (key == "prompt").then_some(value))
-                .and_then(|prompt| ExternalSourcePrompt::new(prompt.as_ref()))
+                .map(|prompt| prompt.into_owned())
         });
         self.kind = Some(OpenRequestKind::AgentPanel {
             external_source_prompt,

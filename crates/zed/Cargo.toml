@@ -34,8 +34,6 @@ visual-tests = [
     "gpui_platform/test-support",
     "dep:image",
     "dep:tempfile",
-    "dep:action_log",
-    "dep:agent_servers",
     "dep:env_logger",
     "workspace/test-support",
     "project/test-support",
@@ -43,10 +41,7 @@ visual-tests = [
     "terminal_view/test-support",
     "image_viewer/test-support",
     "clock/test-support",
-    "acp_thread/test-support",
-    "action_log/test-support",
     "db/test-support",
-    "agent/test-support",
     "language_model/test-support",
     "fs/test-support",
     "recent_projects/test-support",
@@ -63,12 +58,8 @@ path = "src/visual_test_runner.rs"
 required-features = ["visual-tests"]
 
 [dependencies]
-acp_thread.workspace = true
-action_log = { workspace = true, optional = true }
 activity_indicator.workspace = true
 agent-client-protocol.workspace = true
-agent.workspace = true
-agent_servers = { workspace = true, optional = true }
 agent_settings.workspace = true
 agent_skills.workspace = true
 anyhow.workspace = true
@@ -84,13 +75,9 @@ clap.workspace = true
 cli.workspace = true
 client.workspace = true
 clock = { workspace = true, optional = true }
-codestral.workspace = true
 collections.workspace = true
 command_palette.workspace = true
 component_preview.workspace = true
-copilot.workspace = true
-copilot_chat.workspace = true
-copilot_ui.workspace = true
 db.workspace = true
 dev_container.workspace = true
 diagnostics.workspace = true
@@ -127,8 +114,6 @@ system_specs.workspace = true
 tabular_data_preview.workspace = true
 tempfile = { workspace = true, optional = true }
 
-edit_prediction.workspace = true
-edit_prediction_ui.workspace = true
 http_client.workspace = true
 image_viewer.workspace = true
 pdf_viewer.workspace = true
@@ -169,7 +154,6 @@ project.workspace = true
 project_panel.workspace = true
 project_symbols.workspace = true
 project_bookmarks.workspace = true
-prompt_store.workspace = true
 proto.workspace = true
 recent_projects.workspace = true
 release_channel.workspace = true
@@ -214,11 +198,9 @@ uuid.workspace = true
 vim.workspace = true
 vim_mode_setting.workspace = true
 watch.workspace = true
-web_search.workspace = true
 which_key.workspace = true
 workspace.workspace = true
 zed_actions.workspace = true
-zed_credentials_provider.workspace = true
 zed_env_vars.workspace = true
 zlog.workspace = true
 zlog_settings.workspace = true

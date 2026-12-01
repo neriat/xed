@@ -26,16 +26,16 @@ use crate::application_menu::{
 use auto_update::AutoUpdateStatus;
 #[cfg(feature = "call")]
 use call::ActiveCall;
+use client::{Client, UserStore, zed_urls};
+use command_palette_hooks::CommandPaletteFilter;
 #[cfg(feature = "call")]
 use gpui::TaskExt;
 #[cfg(feature = "call")]
 use ui::PopoverMenuHandle;
-use client::{Client, UserStore, zed_urls};
-use command_palette_hooks::CommandPaletteFilter;
 
 use gpui::{
-    Action, Anchor, AnyElement, AnyView, App, Context, Element, Entity,
-    Focusable, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
+    Action, Anchor, AnyElement, AnyView, App, Context, Element, Entity, Focusable,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
     StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, actions, div,
 };
 use onboarding_banner::OnboardingBanner;

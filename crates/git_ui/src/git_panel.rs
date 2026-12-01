@@ -2,6 +2,7 @@ mod branch_mode;
 
 use git_ui_core::askpass_modal::AskPassModal;
 pub(crate) use git_ui_core::notifications::{open_output, show_error_toast};
+#[cfg(feature = "ai")]
 use language_model_selector::{LanguageModelSelector, language_model_picker, toggle_in_settings};
 
 use crate::branch_diff::BranchDiff;
@@ -78,6 +79,7 @@ use project::{
     },
     project_settings::{GitPathStyle, ProjectSettings},
 };
+#[cfg(feature = "ai")]
 use prompt_store::RULES_FILE_NAMES;
 
 use serde::{Deserialize, Serialize};
@@ -103,7 +105,9 @@ use ui::{
     prelude::*,
 };
 use util::paths::PathStyle;
-use util::{ResultExt, TryFutureExt, markdown::MarkdownInlineCode, maybe, rel_path::RelPath};
+#[cfg(any(test, feature = "ai"))]
+use util::rel_path::RelPath;
+use util::{ResultExt, TryFutureExt, markdown::MarkdownInlineCode, maybe};
 use workspace::SERIALIZATION_THROTTLE_TIME;
 use workspace::{
     DraggedSelection, Item, ModalView, SelectedEntry, Workspace,
@@ -1370,6 +1374,7 @@ pub struct GitPanel {
     git_access: Option<GitAccess>,
     commit_menu_handle: PopoverMenuHandle<ContextMenu>,
     changes_actions_menu_handle: PopoverMenuHandle<ContextMenu>,
+    #[cfg(feature = "ai")]
     commit_message_model_selector: Entity<LanguageModelSelector>,
     remote_action_menu_handle: PopoverMenuHandle<ContextMenu>,
     changes_mode: ChangesMode,
@@ -1680,39 +1685,41 @@ impl GitPanel {
             )
             .detach();
 
-            let picker = cx.new(|cx| {
-                language_model_picker(
-                    |cx| LanguageModelRegistry::read_global(cx).commit_message_model(cx),
-                    {
-                        let fs = fs.clone();
+            #[cfg(feature = "ai")]
+            let model_selector = {
+                let picker = cx.new(|cx| {
+                    language_model_picker(
+                        |cx| LanguageModelRegistry::read_global(cx).commit_message_model(cx),
+                        {
+                            let fs = fs.clone();
 
-                        move |model, cx| {
-                            let provider = model.provider_id().0.to_string();
-                            let model_id = model.id().0.to_string();
+                            move |model, cx| {
+                                let provider = model.provider_id().0.to_string();
+                                let model_id = model.id().0.to_string();
 
-                            update_settings_file(fs.clone(), cx, move |settings, _cx| {
-                                settings
-                                    .agent
-                                    .get_or_insert_default()
-                                    .set_commit_message_model(provider, model_id);
-                            });
-                        }
-                    },
-                    {
-                        let fs = fs.clone();
+                                update_settings_file(fs.clone(), cx, move |settings, _cx| {
+                                    settings
+                                        .agent
+                                        .get_or_insert_default()
+                                        .set_commit_message_model(provider, model_id);
+                                });
+                            }
+                        },
+                        {
+                            let fs = fs.clone();
 
-                        move |model, should_be_favorite, cx| {
-                            toggle_in_settings(model, should_be_favorite, fs.clone(), cx)
-                        }
-                    },
-                    true,
-                    focus_handle.clone(),
-                    window,
-                    cx,
-                )
-            });
-            let model_selector =
-                cx.new(|_| LanguageModelSelector::new(picker).cycle_favorite_models_enabled(false));
+                            move |model, should_be_favorite, cx| {
+                                toggle_in_settings(model, should_be_favorite, fs.clone(), cx)
+                            }
+                        },
+                        true,
+                        focus_handle.clone(),
+                        window,
+                        cx,
+                    )
+                });
+                cx.new(|_| LanguageModelSelector::new(picker).cycle_favorite_models_enabled(false))
+            };
 
             let mut this = Self {
                 active_repository,
@@ -1779,6 +1786,7 @@ impl GitPanel {
                 git_access: None,
                 commit_menu_handle: PopoverMenuHandle::default(),
                 changes_actions_menu_handle: PopoverMenuHandle::default(),
+                #[cfg(feature = "ai")]
                 commit_message_model_selector: model_selector,
                 remote_action_menu_handle: PopoverMenuHandle::default(),
                 changes_mode: ChangesMode::Uncommitted,
@@ -4653,6 +4661,16 @@ impl GitPanel {
         compressed
     }
 
+    #[cfg(not(feature = "ai"))]
+    async fn load_project_rules(
+        _project: &Entity<Project>,
+        _repo_work_dir: &Arc<Path>,
+        _cx: &mut AsyncApp,
+    ) -> Option<String> {
+        None
+    }
+
+    #[cfg(feature = "ai")]
     async fn load_project_rules(
         project: &Entity<Project>,
         repo_work_dir: &Arc<Path>,
@@ -6874,6 +6892,7 @@ impl GitPanel {
             .anchor(Anchor::TopRight)
     }
 
+    #[cfg_attr(not(feature = "ai"), allow(unused_variables))]
     pub(crate) fn render_generate_commit_message_button(
         &self,
         model_selector_enabled: bool,
@@ -6946,18 +6965,19 @@ impl GitPanel {
             })
         };
 
-        if !model_selector_enabled {
-            return Some(button.into_any_element());
+        #[cfg(feature = "ai")]
+        if model_selector_enabled {
+            return Some(
+                h_flex()
+                    .gap_0p5()
+                    .child(button)
+                    .child(Divider::vertical())
+                    .child(self.commit_message_model_selector.clone())
+                    .into_any_element(),
+            );
         }
 
-        Some(
-            h_flex()
-                .gap_0p5()
-                .child(button)
-                .child(Divider::vertical())
-                .child(self.commit_message_model_selector.clone())
-                .into_any_element(),
-        )
+        Some(button.into_any_element())
     }
 
     pub(crate) fn render_co_authors(&self, cx: &Context<Self>) -> Option<AnyElement> {
@@ -15719,14 +15739,15 @@ mod tests {
         });
         cx.run_until_parked();
 
-        cx.dispatch_action(ActivatePaneRight);
+        // xed docks the git panel on the left.
+        cx.dispatch_action(ActivatePaneLeft);
         cx.run_until_parked();
 
         let history_panel_was_focused = panel.update_in(&mut cx, |panel, window, cx| {
             panel.focus_handle.contains_focused(window, cx)
         });
 
-        cx.dispatch_action(ActivatePaneLeft);
+        cx.dispatch_action(ActivatePaneRight);
         cx.run_until_parked();
 
         let center_item_is_focused = center_item.update_in(&mut cx, |center_item, window, cx| {
@@ -15734,7 +15755,7 @@ mod tests {
         });
         assert!(
             history_panel_was_focused && center_item_is_focused,
-            "pane navigation should focus the History panel after moving right and restore the center item after moving left; History panel focused after moving right: {history_panel_was_focused}, center item focused after moving left: {center_item_is_focused}"
+            "pane navigation should focus the History panel after moving left and restore the center item after moving right; History panel focused after moving left: {history_panel_was_focused}, center item focused after moving right: {center_item_is_focused}"
         );
     }
 

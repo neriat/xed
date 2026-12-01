@@ -55,8 +55,7 @@ use zed_actions::{
 
 use crate::components::{
     EnumVariantDropdown, NumberField, NumberFieldMode, NumberFieldType, SettingsInputField,
-    SettingsSectionHeader, font_picker, icon_theme_picker, render_ollama_model_picker,
-    text_field_a11y_state, theme_picker,
+    SettingsSectionHeader, font_picker, icon_theme_picker, text_field_a11y_state, theme_picker,
 };
 use crate::pages::{
     CustomAgentForm, LlmProviderForm, McpServerForm, render_input_audio_device_dropdown,
@@ -456,13 +455,16 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &OpenSettings, cx| {
         open_settings_editor(None, None, None, cx);
     });
-    cx.on_action(|_: &zed_actions::assistant::OpenSkillCreator, cx| {
-        open_skill_creator(pages::SkillCreatorOpenMode::Form, None, cx);
-    });
-    cx.on_action(|_: &zed_actions::assistant::CreateSkillFromUrl, cx| {
-        let initial_url = pages::skill_url_from_clipboard(cx);
-        open_skill_creator(pages::SkillCreatorOpenMode::Url { initial_url }, None, cx);
-    });
+    // Agent skills are an AI feature; xed builds without it.
+    if cfg!(feature = "ai") {
+        cx.on_action(|_: &zed_actions::assistant::OpenSkillCreator, cx| {
+            open_skill_creator(pages::SkillCreatorOpenMode::Form, None, cx);
+        });
+        cx.on_action(|_: &zed_actions::assistant::CreateSkillFromUrl, cx| {
+            let initial_url = pages::skill_url_from_clipboard(cx);
+            open_skill_creator(pages::SkillCreatorOpenMode::Url { initial_url }, None, cx);
+        });
+    }
 
     cx.observe_new(|workspace: &mut workspace::Workspace, _, _| {
         workspace
@@ -501,27 +503,33 @@ pub fn init(cx: &mut App) {
                             .then_some(tree.read(cx).id())
                     });
                 open_settings_editor(None, target_worktree_id, window_handle, cx);
-            })
-            .register_action(
-                |_, _: &zed_actions::assistant::OpenSkillCreator, window, cx| {
-                    let window_handle = window.window_handle().downcast::<MultiWorkspace>();
-                    open_skill_creator(pages::SkillCreatorOpenMode::Form, window_handle, cx);
-                },
-            )
-            .register_action(
-                |_, _: &zed_actions::assistant::CreateSkillFromUrl, window, cx| {
-                    let window_handle = window.window_handle().downcast::<MultiWorkspace>();
-                    let initial_url = pages::skill_url_from_clipboard(cx);
-                    open_skill_creator(
-                        pages::SkillCreatorOpenMode::Url { initial_url },
-                        window_handle,
-                        cx,
-                    );
-                },
-            );
+            });
+        if cfg!(feature = "ai") {
+            workspace
+                .register_action(
+                    |_, _: &zed_actions::assistant::OpenSkillCreator, window, cx| {
+                        let window_handle = window.window_handle().downcast::<MultiWorkspace>();
+                        open_skill_creator(pages::SkillCreatorOpenMode::Form, window_handle, cx);
+                    },
+                )
+                .register_action(
+                    |_, _: &zed_actions::assistant::CreateSkillFromUrl, window, cx| {
+                        let window_handle = window.window_handle().downcast::<MultiWorkspace>();
+                        let initial_url = pages::skill_url_from_clipboard(cx);
+                        open_skill_creator(
+                            pages::SkillCreatorOpenMode::Url { initial_url },
+                            window_handle,
+                            cx,
+                        );
+                    },
+                );
+        }
     })
     .detach();
 }
+
+#[cfg(feature = "ai")]
+use crate::components::render_ollama_model_picker;
 
 fn init_renderers(cx: &mut App) {
     cx.default_global::<SettingFieldRenderer>()
@@ -674,7 +682,6 @@ fn init_renderers(cx: &mut App) {
         .add_basic_renderer::<settings::WindowButtonLayoutContentDiscriminants>(render_dropdown)
         .add_basic_renderer::<settings::ScanSymlinksSetting>(render_dropdown)
         .add_basic_renderer::<settings::FontSize>(render_editable_number_field)
-        .add_basic_renderer::<settings::OllamaModelName>(render_ollama_model_picker)
         .add_basic_renderer::<settings::SemanticTokens>(render_dropdown)
         .add_basic_renderer::<settings::DocumentFoldingRanges>(render_dropdown)
         .add_basic_renderer::<settings::DocumentSymbols>(render_dropdown)
@@ -683,6 +690,9 @@ fn init_renderers(cx: &mut App) {
         .add_basic_renderer::<settings::TerminalBell>(render_dropdown)
         // please semicolon stay on next line
         ;
+    #[cfg(feature = "ai")]
+    cx.default_global::<SettingFieldRenderer>()
+        .add_basic_renderer::<settings::OllamaModelName>(render_ollama_model_picker);
 }
 
 #[derive(Clone, Copy)]
@@ -3733,6 +3743,8 @@ impl SettingsWindow {
         self.render_sub_page_items_in(page_content, items, false, window, cx)
     }
 
+    // Only used by the AI settings pages.
+    #[cfg_attr(not(feature = "ai"), allow(dead_code))]
     fn render_sub_page_items_section<'a, Items>(
         &self,
         items: Items,
@@ -5444,8 +5456,11 @@ fn render_icon_theme_picker(
 pub mod test {
 
     use super::*;
+    #[cfg(feature = "ai")]
     use credentials_provider::test_support::FakeCredentialsProvider;
+    #[cfg(feature = "ai")]
     use language_model::{ApiKeyState, EnvVar, LanguageModelProviderState, LanguageModelRegistry};
+    #[cfg(feature = "ai")]
     use language_models::provider::open_ai_compatible::OpenAiCompatibleLanguageModelProvider;
 
     impl SettingsWindow {
@@ -6953,6 +6968,8 @@ pub mod test {
         });
     }
 
+    // xed: these pages only exist with the `ai` feature.
+    #[cfg(feature = "ai")]
     #[gpui::test]
     async fn test_skills_page_scope_switch_updates_displayed_skills(cx: &mut gpui::TestAppContext) {
         use agent_skills::{
@@ -7332,6 +7349,8 @@ pub mod test {
         });
     }
 
+    // xed: these pages only exist with the `ai` feature.
+    #[cfg(feature = "ai")]
     #[gpui::test]
     async fn test_open_skill_creator_navigates_to_sub_page(cx: &mut gpui::TestAppContext) {
         use project::Project;
@@ -7420,6 +7439,8 @@ pub mod test {
         });
     }
 
+    // xed: these pages only exist with the `ai` feature.
+    #[cfg(feature = "ai")]
     #[gpui::test]
     async fn test_open_skill_creator_action_opens_settings_window_at_sub_page(
         cx: &mut gpui::TestAppContext,
@@ -7510,6 +7531,8 @@ pub mod test {
             .unwrap();
     }
 
+    // xed: these pages only exist with the `ai` feature.
+    #[cfg(feature = "ai")]
     #[gpui::test]
     fn test_llm_provider_authentication_and_settings_retry(cx: &mut gpui::TestAppContext) {
         let url = "https://settings-provider.example/v1";

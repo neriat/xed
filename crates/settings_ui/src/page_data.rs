@@ -1,23 +1,26 @@
 use gpui::{Action as _, App};
 use itertools::Itertools as _;
 use settings::{
-    AudioInputDeviceName, AudioOutputDeviceName, EditPredictionDataCollectionChoice,
-    LanguageSettingsContent, SemanticTokens, SettingsContent,
+    AudioInputDeviceName, AudioOutputDeviceName, LanguageSettingsContent, SemanticTokens,
+    SettingsContent,
 };
 use std::sync::{Arc, OnceLock};
 use strum::{EnumMessage, IntoDiscriminant as _, VariantArray};
 use theme::SystemAppearance;
 use ui::IntoElement;
 
+#[cfg(feature = "ai")]
+use crate::pages::{render_edit_prediction_setup_page, render_tool_permissions_setup_page};
 use crate::{
     ActionLink, DynamicItem, PROJECT, SettingField, SettingItem, SettingsFieldMetadata,
     SettingsPage, SettingsPageItem, SubPageLink, USER, active_language, all_language_names,
     pages::{
-        open_audio_test_window, render_edit_prediction_setup_page, render_external_agents_page,
-        render_llm_providers_page, render_mcp_servers_page, render_sandbox_settings_page,
-        render_skills_setup_page, render_tool_permissions_setup_page,
+        open_audio_test_window, render_external_agents_page, render_llm_providers_page,
+        render_mcp_servers_page, render_sandbox_settings_page, render_skills_setup_page,
     },
 };
+#[cfg(feature = "ai")]
+use settings::EditPredictionDataCollectionChoice;
 
 const DEFAULT_STRING: String = String::new();
 /// A default empty string reference. Useful in `pick` functions for cases either in dynamic item fields, or when dealing with `settings::Maybe`
@@ -63,7 +66,7 @@ macro_rules! concat_sections {
 }
 
 pub(crate) fn settings_data(cx: &App) -> Vec<SettingsPage> {
-    vec![
+    let mut pages = vec![
         general_page(cx),
         appearance_page(),
         keymap_page(),
@@ -76,10 +79,14 @@ pub(crate) fn settings_data(cx: &App) -> Vec<SettingsPage> {
         terminal_page(),
         version_control_page(),
         collaboration_page(),
-        ai_page(cx),
         network_page(),
         developer_page(cx),
-    ]
+    ];
+    // xed builds without the AI crates; the page stays compiled but is never shown.
+    if cfg!(feature = "ai") {
+        pages.insert(pages.len() - 2, ai_page(cx));
+    }
+    pages
 }
 
 fn developer_page(cx: &App) -> SettingsPage {
@@ -3627,10 +3634,16 @@ fn languages_and_tools_page(cx: &App) -> SettingsPage {
                     in_json: true,
                     files: USER | PROJECT,
                     render: |this, scroll_handle, window, cx| {
+                        #[cfg(feature = "ai")]
                         let items: Box<[SettingsPageItem]> = concat_sections!(
                             language_settings_data(),
                             non_editor_language_settings_data(),
                             edit_prediction_language_settings_section()
+                        );
+                        #[cfg(not(feature = "ai"))]
+                        let items: Box<[SettingsPageItem]> = concat_sections!(
+                            language_settings_data(),
+                            non_editor_language_settings_data()
                         );
                         this.render_sub_page_items(
                             items.iter().enumerate(),
@@ -9237,17 +9250,18 @@ fn ai_page(cx: &App) -> SettingsPage {
                 files: USER,
                 render: render_sandbox_settings_page,
             }),
-            SettingsPageItem::SubPageLink(SubPageLink {
-                title: "Tool Permissions".into(),
-                r#type: Default::default(),
-                json_path: Some("agent.tool_permissions"),
-                description: Some("Set up regex patterns to auto-allow, auto-deny, or always request confirmation, for specific tool inputs.".into()),
-                search_aliases: &[],
-                in_json: true,
-                files: USER,
-                render: render_tool_permissions_setup_page,
-            }),
         ]);
+        #[cfg(feature = "ai")]
+        items.push(SettingsPageItem::SubPageLink(SubPageLink {
+            title: "Tool Permissions".into(),
+            r#type: Default::default(),
+            json_path: Some("agent.tool_permissions"),
+            description: Some("Set up regex patterns to auto-allow, auto-deny, or always request confirmation, for specific tool inputs.".into()),
+            search_aliases: &[],
+            in_json: true,
+            files: USER,
+            render: render_tool_permissions_setup_page,
+        }));
 
         items.extend([
             SettingsPageItem::SettingItem(SettingItem {
@@ -9702,11 +9716,20 @@ fn ai_page(cx: &App) -> SettingsPage {
 
     SettingsPage {
         title: "AI",
+        #[cfg(feature = "ai")]
         items: concat_sections!(
             @vec,
             general_section(),
             agent_configuration_section(cx),
             edit_prediction_language_settings_section(),
+            edit_prediction_display_sub_section(),
+        )
+        .into(),
+        #[cfg(not(feature = "ai"))]
+        items: concat_sections!(
+            @vec,
+            general_section(),
+            agent_configuration_section(cx),
             edit_prediction_display_sub_section(),
         )
         .into(),
@@ -11636,6 +11659,7 @@ fn non_editor_language_settings_data() -> Box<[SettingsPageItem]> {
     )
 }
 
+#[cfg(feature = "ai")]
 fn edit_prediction_language_settings_section() -> [SettingsPageItem; 5] {
     [
         SettingsPageItem::SectionHeader("Edit Predictions"),

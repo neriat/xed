@@ -22961,7 +22961,6 @@ dependencies = [
  "tabular_data_preview",
  "tasks_ui",
  "telemetry",
- "telemetry_events",
  "tempfile",
  "terminal_view",
  "theme",

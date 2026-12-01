@@ -1,50 +1,121 @@
 > [!IMPORTANT]
 > Remove this line to confirm you've reviewed this PR before submitting.
-# Zed
+# Xed
 
-[![Zed](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/zed-industries/zed/main/assets/badge/v0.json)](https://zed.dev)
-[![CI](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml/badge.svg)](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml)
+Xed is a lightweight fork of [Zed](https://github.com/zed-industries/zed) for
+viewing code, documents and git state next to a terminal coding agent such as
+Claude Code. The agent does the writing; Xed shows what it produced.
 
-Welcome to Zed, a high-performance, multiplayer code editor from the creators of [Atom](https://github.com/atom/atom) and [Tree-sitter](https://github.com/tree-sitter/tree-sitter).
+It keeps Zed's editor, language support and git tooling, adds viewers for the
+files an agent tends to generate, and removes the cloud, AI and collaboration
+features a viewer doesn't need.
 
----
+## What's different from Zed
 
-### Installation
+**Added**
 
-On macOS, Linux, and Windows you can [download Zed directly](https://zed.dev/download) or install Zed via your local package manager ([macOS](https://zed.dev/docs/installation#macos)/[Linux](https://zed.dev/docs/linux#installing-via-a-package-manager)/[Windows](https://zed.dev/docs/windows#package-managers)).
+- **Portal sidebar** (`cmd-alt-j`): projects grouped into your own sections,
+  with pinning, colour stripes, branch and dirty status, and each repository's
+  git worktrees.
+- **Viewers.** These open rendered by default, with a switch back to the source:
+  - SVG preview (`cmd-shift-v` or the Edit button switches to the text).
+  - Jupyter notebook view (`cmd-shift-v` or the Source button shows the JSON).
+  - PDF viewer, rendered by Apple's CoreGraphics on macOS or the pure-Rust
+    [hayro](https://github.com/LaurenzV/hayro) everywhere else.
+  - Images.
 
-Other platforms are not yet available:
+  Markdown and CSV/TSV previews open with `cmd-shift-v`; set
+  `markdown_preview.open_markdown_files_in_preview` to open Markdown rendered.
+- **Live reload:** previews follow files rewritten on disk.
+- **Left-side panels:** the project, git and outline panels dock on the left.
+- **xed-black**, a port of Cursor Dark, as the default dark theme.
 
-- Web ([tracking discussion](https://github.com/zed-industries/zed/discussions/26195))
+**Removed**
 
-### Developing Zed
+- AI: the agent panel, edit prediction, Copilot and language model providers.
+- Collaboration: calls, channels and screen sharing.
+- zed.dev accounts, sign-in, telemetry and crash reporting.
+- Onboarding, the debugger, the journal, the task runner and the Run menu.
+- Remote development (SSH, WSL) and dev containers.
 
-- [Building Zed for macOS](./docs/src/development/macos.md)
-- [Building Zed for Linux](./docs/src/development/linux.md)
-- [Building Zed for Windows](./docs/src/development/windows.md)
+Some removed features are unwired rather than deleted, so that rebasing onto
+new Zed releases stays manageable. Nothing in the app opens them.
 
-### Contributing
+**Updates:** Xed checks [GitHub releases](https://github.com/neriat/xed/releases)
+and offers to open the release page when a newer version is out. It never
+downloads or installs anything itself.
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for ways you can contribute to Zed.
+## Installing
 
-Also... we're hiring! Check out our [jobs](https://zed.dev/jobs) page for open roles.
+Xed is built from source. The scripts below are macOS-only; the code itself
+stays cross-platform.
 
-### Licensing
+```sh
+script/xed-signing-identity   # once per machine (see "Signing")
+script/xed-bundle --install   # build, bundle and copy to /Applications
+```
 
-Zed source code is licensed primarily under GPL-3.0-or-later, with Apache-2.0 components where marked.
+`--install` also links the `xd` command-line launcher into `~/.local/bin`, so
+`xd <path>` opens a folder or file in Xed.
 
-License information for third party dependencies must be correctly provided for CI to pass.
+Without `--install`, `script/xed-bundle` leaves the app at `target/Xed.app`.
+Builds use the `xed` cargo profile and need a lot of disk: about 15 GB under
+`target/`.
 
-We use [`cargo-about`](https://github.com/EmbarkStudios/cargo-about) to automatically comply with open source licenses. If CI is failing, check the following:
+### Signing
 
-- Is it showing a `no license specified` error for a crate you've created? If so, add `publish = false` under `[package]` in your crate's Cargo.toml.
-- Is the error `failed to satisfy license requirements` for a dependency? If so, first determine what license the project has and whether this system is sufficient to comply with this license's requirements. If you're unsure, ask a lawyer. Once you've verified that this system is acceptable add the license's SPDX identifier to the `accepted` array in `script/licenses/zed-licenses.toml`.
-- Is `cargo-about` unable to find the license for a dependency? If so, add a clarification field at the end of `script/licenses/zed-licenses.toml`, as specified in the [cargo-about book](https://embarkstudios.github.io/cargo-about/cli/generate/config.html#crate-configuration).
+`script/xed-signing-identity` creates a self-signed "Xed Local Signing"
+certificate in your login keychain. Every build is signed with it, so macOS
+keeps privacy permissions (folder access and the like) across rebuilds.
+Without it, builds are signed ad hoc and macOS asks again after each one.
 
-## Sponsorship
+## Settings
 
-Zed is developed by **Zed Industries, Inc.**, a for-profit company.
+Xed reads its settings from `~/.config/xed/settings.json`. Xed-specific
+options, with their defaults:
 
-If you’d like to financially support the project, you can do so via GitHub Sponsors.
-Sponsorships go directly to Zed Industries and are used as general company revenue.
-There are no perks or entitlements associated with sponsorship.
+```jsonc
+{
+  // Open SVG files in the rendered preview.
+  "svg_preview": { "open_svg_files_in_preview": true },
+  // "auto": Apple's renderer on macOS, hayro elsewhere. Also "native" or "hayro".
+  "pdf_viewer": { "renderer": "auto" },
+  // Open .ipynb files in the notebook view instead of as raw JSON.
+  "jupyter": { "open_notebooks_in_notebook_view": true },
+  // Check GitHub for newer Xed releases.
+  "auto_update": true
+}
+```
+
+Everything else follows [Zed's documentation](https://zed.dev/docs).
+
+## Releasing
+
+Xed has its own version number, set in `crates/zed/Cargo.toml` and separate
+from Zed's.
+
+```sh
+script/xed-release --dry-run   # build and package, print the release notes
+script/xed-release             # tag xed-v{version} and publish on GitHub
+```
+
+Bump the version before each release; the script refuses to reuse a tag.
+
+## Upstream
+
+Xed tracks Zed's stable releases. The branch `xed` carries Xed's changes on
+top of the Zed tag it's based on, and is rebased when a new stable release
+lands.
+
+Zed's [development guides](./docs/src/development/macos.md) still apply to
+building and testing the code.
+
+## Licensing
+
+Xed is a fork of Zed, by Zed Industries, Inc. Like Zed, its source code is
+licensed primarily under GPL-3.0-or-later, with Apache-2.0 components where
+marked.
+
+Third-party license attributions are generated with
+[`cargo-about`](https://github.com/EmbarkStudios/cargo-about) when the app is
+bundled; see **Help > View Dependency Licenses** in the app.

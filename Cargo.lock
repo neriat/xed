@@ -22859,7 +22859,6 @@ dependencies = [
  "copilot",
  "copilot_chat",
  "copilot_ui",
- "crashes",
  "db",
  "dev_container",
  "diagnostics",

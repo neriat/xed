@@ -91,7 +91,6 @@ component_preview.workspace = true
 copilot.workspace = true
 copilot_chat.workspace = true
 copilot_ui.workspace = true
-crashes.workspace = true
 db.workspace = true
 dev_container.workspace = true
 diagnostics.workspace = true

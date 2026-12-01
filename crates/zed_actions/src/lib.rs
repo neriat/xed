@@ -955,6 +955,10 @@ pub mod notebook {
         [
             /// Opens a Jupyter notebook file.
             OpenNotebook,
+            /// Shows the notebook's raw JSON in a text editor.
+            OpenSource,
+            /// Shows the `.ipynb` file in the active editor in the notebook view.
+            OpenNotebookView,
             /// Runs all cells in the notebook.
             RunAll,
             /// Runs the current cell and stays on it.

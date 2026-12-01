@@ -609,6 +609,12 @@
     },
   },
   {
+    "context": "Editor && extension == ipynb",
+    "bindings": {
+      "ctrl-shift-v": "notebook::OpenNotebookView",
+    },
+  },
+  {
     "context": "Editor && extension == svg",
     "use_key_equivalents": true,
     "bindings": {
@@ -1591,6 +1597,7 @@
   {
     "context": "NotebookEditor",
     "bindings": {
+      "ctrl-shift-v": "notebook::OpenSource",
       "shift-enter": "notebook::RunAndAdvance",
       "ctrl-enter": "notebook::Run",
       "ctrl-shift-enter": "notebook::RunAll",

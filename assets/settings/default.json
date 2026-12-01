@@ -2889,6 +2889,9 @@
   // Jupyter settings
   "jupyter": {
     "enabled": true,
+    // Whether to open .ipynb files in the notebook view. Switch to the raw JSON
+    // with the notebook's Source button or `notebook::OpenSource`.
+    "open_notebooks_in_notebook_view": true,
     "kernel_selections": {},
     // Specify the language name as the key and the kernel name as the value.
     // "kernel_selections": {

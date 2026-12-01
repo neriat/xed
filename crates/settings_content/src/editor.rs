@@ -1035,6 +1035,11 @@ pub struct JupyterContent {
     ///
     /// Default: `{}`
     pub kernel_selections: Option<HashMap<String, String>>,
+
+    /// Whether to open `.ipynb` files in the notebook view instead of as raw JSON.
+    ///
+    /// Default: true
+    pub open_notebooks_in_notebook_view: Option<bool>,
 }
 
 /// Whether to allow drag and drop text selection in buffer.

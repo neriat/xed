@@ -125,13 +125,16 @@ impl PortalData {
 
     /// Returns `(section_ix, project_ix)` for the project at `path`.
     pub fn find_project(&self, path: &Path) -> Option<(usize, usize)> {
-        self.sections.iter().enumerate().find_map(|(section_ix, section)| {
-            section
-                .projects
-                .iter()
-                .position(|project| project.abs_path() == path)
-                .map(|project_ix| (section_ix, project_ix))
-        })
+        self.sections
+            .iter()
+            .enumerate()
+            .find_map(|(section_ix, section)| {
+                section
+                    .projects
+                    .iter()
+                    .position(|project| project.abs_path() == path)
+                    .map(|project_ix| (section_ix, project_ix))
+            })
     }
 
     pub fn project_mut(&mut self, path: &Path) -> Option<&mut ProjectData> {
@@ -140,7 +143,9 @@ impl PortalData {
     }
 
     pub fn section_ix(&self, name: &str) -> Option<usize> {
-        self.sections.iter().position(|section| section.name == name)
+        self.sections
+            .iter()
+            .position(|section| section.name == name)
     }
 
     /// Returns the index of the section named `name`, creating it if needed.
@@ -285,7 +290,16 @@ async fn git(dir: &Path, args: &[&str]) -> Option<String> {
 
 async fn branch_and_dirty(dir: &Path) -> Option<(Option<String>, bool)> {
     // `--branch` puts `## <branch>...` first; the rest are change lines.
-    let status = git(dir, &["status", "--porcelain=v1", "--branch", "--ignore-submodules"]).await?;
+    let status = git(
+        dir,
+        &[
+            "status",
+            "--porcelain=v1",
+            "--branch",
+            "--ignore-submodules",
+        ],
+    )
+    .await?;
     let mut lines = status.lines();
     let branch = lines.next().and_then(parse_branch_header);
     let dirty = lines.any(|line| !line.trim().is_empty());
@@ -373,7 +387,10 @@ mod tests {
             parse_branch_header("## main...origin/main [ahead 1]"),
             Some("main".into())
         );
-        assert_eq!(parse_branch_header("## feature/x"), Some("feature/x".into()));
+        assert_eq!(
+            parse_branch_header("## feature/x"),
+            Some("feature/x".into())
+        );
         assert_eq!(
             parse_branch_header("## No commits yet on main"),
             Some("main".into())

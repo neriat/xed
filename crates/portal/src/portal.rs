@@ -53,9 +53,15 @@ const REFRESH_INTERVAL: Duration = Duration::from_secs(10);
 #[derive(Clone, Debug, PartialEq)]
 enum EditTarget {
     /// Create a section; optionally move a project into it.
-    NewSection { move_project: Option<PathBuf> },
-    RenameSection { name: String },
-    RenameProject { path: PathBuf },
+    NewSection {
+        move_project: Option<PathBuf>,
+    },
+    RenameSection {
+        name: String,
+    },
+    RenameProject {
+        path: PathBuf,
+    },
 }
 
 pub struct Portal {
@@ -67,6 +73,9 @@ pub struct Portal {
     data_mtime: Option<SystemTime>,
     git: HashMap<PathBuf, GitInfo>,
     editing: Option<(EditTarget, Entity<Editor>)>,
+    /// False under the test scheduler: tests must not read or overwrite the user's
+    /// portal.json, nor spawn real git processes.
+    uses_disk: bool,
     _refresh_task: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -96,17 +105,22 @@ impl Portal {
             },
         )];
 
-        let refresh_task = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(REFRESH_INTERVAL).await;
-                let Ok(()) = this.update(cx, |this, cx| {
-                    this.reload_if_changed(cx);
-                    this.refresh_git(cx);
-                }) else {
-                    break;
-                };
-            }
-        });
+        let uses_disk = !cx.is_test();
+        let refresh_task = if !uses_disk {
+            Task::ready(())
+        } else {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(REFRESH_INTERVAL).await;
+                    let Ok(()) = this.update(cx, |this, cx| {
+                        this.reload_if_changed(cx);
+                        this.refresh_git(cx);
+                    }) else {
+                        break;
+                    };
+                }
+            })
+        };
 
         let mut this = Self {
             multi_workspace: multi_workspace.downgrade(),
@@ -117,6 +131,7 @@ impl Portal {
             data_mtime: None,
             git: HashMap::default(),
             editing: None,
+            uses_disk,
             _refresh_task: refresh_task,
             _subscriptions: subscriptions,
         };
@@ -125,10 +140,12 @@ impl Portal {
         let open_paths: Vec<PathBuf> = multi_workspace
             .read(cx)
             .workspaces()
-            .filter_map(|workspace| match workspace.read(cx).root_paths(cx).as_slice() {
-                [path] => Some(path.to_path_buf()),
-                _ => None,
-            })
+            .filter_map(
+                |workspace| match workspace.read(cx).root_paths(cx).as_slice() {
+                    [path] => Some(path.to_path_buf()),
+                    _ => None,
+                },
+            )
             .collect();
         let mut changed = false;
         for path in open_paths {
@@ -153,6 +170,9 @@ impl Portal {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
+        if !self.uses_disk {
+            return;
+        }
         self.data = PortalData::load_from(&PortalData::file_path());
         self.data_mtime = Self::mtime();
         cx.notify();
@@ -165,6 +185,10 @@ impl Portal {
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
+        if !self.uses_disk {
+            cx.notify();
+            return;
+        }
         if let Err(err) = self.data.save_to(&PortalData::file_path()) {
             log::error!("portal: failed to save: {err:#}");
         }
@@ -180,6 +204,9 @@ impl Portal {
     // ---- git ---------------------------------------------------------------
 
     fn refresh_git(&mut self, cx: &mut Context<Self>) {
+        if !self.uses_disk {
+            return;
+        }
         // (path, whether to compute dirty status for its linked worktrees)
         let paths: Vec<(PathBuf, bool)> = self
             .data
@@ -418,11 +445,14 @@ impl Portal {
                     .menu(move |window, cx| {
                         let weak = weak.clone();
                         Some(ContextMenu::build(window, cx, move |menu, _, _| {
-                            let (w1, w2, w3, w4) =
-                                (weak.clone(), weak.clone(), weak.clone(), weak);
-                            menu.entry("Add Folder…", Some(AddFolder.boxed_clone()), move |window, cx| {
-                                w1.update(cx, |this, cx| this.add_folder(window, cx)).ok();
-                            })
+                            let (w1, w2, w3, w4) = (weak.clone(), weak.clone(), weak.clone(), weak);
+                            menu.entry(
+                                "Add Folder…",
+                                Some(AddFolder.boxed_clone()),
+                                move |window, cx| {
+                                    w1.update(cx, |this, cx| this.add_folder(window, cx)).ok();
+                                },
+                            )
                             .entry(
                                 "Add Current Project",
                                 Some(AddCurrentProject.boxed_clone()),
@@ -430,21 +460,29 @@ impl Portal {
                                     w2.update(cx, |this, cx| this.add_current_project(cx)).ok();
                                 },
                             )
-                            .entry("New Section…", Some(NewSection.boxed_clone()), move |window, cx| {
-                                w3.update(cx, |this, cx| {
-                                    this.start_editing(
-                                        EditTarget::NewSection { move_project: None },
-                                        window,
-                                        cx,
-                                    )
-                                })
-                                .ok();
-                            })
-                            .separator()
-                            .entry("Edit portal.json", None, move |window, cx| {
-                                w4.update(cx, |this, cx| this.open_portal_json(window, cx))
+                            .entry(
+                                "New Section…",
+                                Some(NewSection.boxed_clone()),
+                                move |window, cx| {
+                                    w3.update(cx, |this, cx| {
+                                        this.start_editing(
+                                            EditTarget::NewSection { move_project: None },
+                                            window,
+                                            cx,
+                                        )
+                                    })
                                     .ok();
-                            })
+                                },
+                            )
+                            .separator()
+                            .entry(
+                                "Edit portal.json",
+                                None,
+                                move |window, cx| {
+                                    w4.update(cx, |this, cx| this.open_portal_json(window, cx))
+                                        .ok();
+                                },
+                            )
                         }))
                     }),
             )
@@ -526,10 +564,14 @@ impl Portal {
                     let weak = weak.clone();
                     let name = name.clone();
                     ContextMenu::build(window, cx, move |menu, _, _| {
-                        let (w1, w2, w3, w4, w5) =
-                            (weak.clone(), weak.clone(), weak.clone(), weak.clone(), weak.clone());
-                        let (n1, n2, n3, n4) =
-                            (name.clone(), name.clone(), name.clone(), name);
+                        let (w1, w2, w3, w4, w5) = (
+                            weak.clone(),
+                            weak.clone(),
+                            weak.clone(),
+                            weak.clone(),
+                            weak.clone(),
+                        );
+                        let (n1, n2, n3, n4) = (name.clone(), name.clone(), name.clone(), name);
                         menu.entry("Rename Section…", None, move |window, cx| {
                             let name = n1.clone();
                             w1.update(cx, |this, cx| {
@@ -573,16 +615,13 @@ impl Portal {
                 }
             });
 
-        v_flex()
-            .w_full()
-            .child(header)
-            .when(!collapsed, |this| {
-                this.children(
-                    PortalData::sorted_projects(section)
-                        .into_iter()
-                        .map(|project| self.render_project(project, active, cx)),
-                )
-            })
+        v_flex().w_full().child(header).when(!collapsed, |this| {
+            this.children(
+                PortalData::sorted_projects(section)
+                    .into_iter()
+                    .map(|project| self.render_project(project, active, cx)),
+            )
+        })
     }
 
     fn render_project(
@@ -613,9 +652,10 @@ impl Portal {
         let expanded = project.expanded && has_worktrees;
         let id = SharedString::from(format!("portal-project-{}", path.display()));
 
-        let branch_line = info.branch.as_ref().map(|branch| {
-            format!("{branch}{}", if info.dirty { "*" } else { "" })
-        });
+        let branch_line = info
+            .branch
+            .as_ref()
+            .map(|branch| format!("{branch}{}", if info.dirty { "*" } else { "" }));
 
         let row_body = v_flex()
             .min_w_0()
@@ -633,7 +673,11 @@ impl Portal {
                     .child(
                         Label::new(project.display_name())
                             .weight(gpui::FontWeight::SEMIBOLD)
-                            .color(if exists { Color::Default } else { Color::Disabled })
+                            .color(if exists {
+                                Color::Default
+                            } else {
+                                Color::Disabled
+                            })
                             .truncate(),
                     ),
             )
@@ -649,7 +693,11 @@ impl Portal {
                         .child(
                             Label::new(branch)
                                 .size(LabelSize::Small)
-                                .color(if info.dirty { Color::Modified } else { Color::Muted })
+                                .color(if info.dirty {
+                                    Color::Modified
+                                } else {
+                                    Color::Muted
+                                })
                                 .buffer_font(cx)
                                 .truncate(),
                         ),
@@ -673,18 +721,15 @@ impl Portal {
             .child(row_body)
             .when(has_worktrees, |item| {
                 item.end_slot(
-                    Disclosure::new(
-                        SharedString::from(format!("{id}-disclosure")),
-                        expanded,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let path = toggle_path.clone();
-                        this.update_data(cx, |data| {
-                            if let Some(project) = data.project_mut(&path) {
-                                project.expanded = !project.expanded;
-                            }
-                        });
-                    })),
+                    Disclosure::new(SharedString::from(format!("{id}-disclosure")), expanded)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let path = toggle_path.clone();
+                            this.update_data(cx, |data| {
+                                if let Some(project) = data.project_mut(&path) {
+                                    project.expanded = !project.expanded;
+                                }
+                            });
+                        })),
                 )
             })
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -697,9 +742,11 @@ impl Portal {
             .w_full()
             .child(row)
             .when(expanded, |this| {
-                this.children(visible_worktrees.iter().map(|worktree| {
-                    self.render_worktree(&path, project, worktree, active, cx)
-                }))
+                this.children(
+                    visible_worktrees
+                        .iter()
+                        .map(|worktree| self.render_worktree(&path, project, worktree, active, cx)),
+                )
                 .when(hidden_count > 0 || project.show_hidden, |this| {
                     let toggle_path = path.clone();
                     let label = if project.show_hidden {
@@ -710,7 +757,11 @@ impl Portal {
                     this.child(
                         ListItem::new(SharedString::from(format!("{id}-show-hidden")))
                             .indent_level(3)
-                            .child(Label::new(label).size(LabelSize::XSmall).color(Color::Muted))
+                            .child(
+                                Label::new(label)
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Muted),
+                            )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let path = toggle_path.clone();
                                 this.update_data(cx, |data| {
@@ -762,7 +813,11 @@ impl Portal {
                         div().flex_shrink(1.).min_w_0().child(
                             Label::new(name)
                                 .size(LabelSize::Small)
-                                .color(if is_hidden { Color::Disabled } else { Color::Default })
+                                .color(if is_hidden {
+                                    Color::Disabled
+                                } else {
+                                    Color::Default
+                                })
                                 .truncate(),
                         ),
                     )
@@ -773,7 +828,11 @@ impl Portal {
                                 if worktree.dirty { "*" } else { "" }
                             ))
                             .size(LabelSize::XSmall)
-                            .color(if worktree.dirty { Color::Modified } else { Color::Muted })
+                            .color(if worktree.dirty {
+                                Color::Modified
+                            } else {
+                                Color::Muted
+                            })
                             .buffer_font(cx)
                             .truncate(),
                         ),
@@ -797,7 +856,11 @@ impl Portal {
                     let wt2 = worktree_path.clone();
                     let wt3 = worktree_path.clone();
                     menu.entry(
-                        if is_hidden { "Unhide Worktree" } else { "Hide Worktree" },
+                        if is_hidden {
+                            "Unhide Worktree"
+                        } else {
+                            "Hide Worktree"
+                        },
                         None,
                         move |_, cx| {
                             let (project_path, worktree_path) = (p1.clone(), wt1.clone());
@@ -819,9 +882,7 @@ impl Portal {
                         },
                     )
                     .entry("Copy Path", None, move |_, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            wt2.display().to_string(),
-                        ));
+                        cx.write_to_clipboard(ClipboardItem::new_string(wt2.display().to_string()));
                     })
                     .entry("Reveal in Finder", None, move |_, cx| {
                         cx.reveal_path(&wt3);
@@ -912,19 +973,20 @@ impl Portal {
                                 });
                             }
                             let (w, p) = (w.clone(), p.clone());
-                            menu.separator().entry("New Section…", None, move |window, cx| {
-                                let path = p.clone();
-                                w.update(cx, |this, cx| {
-                                    this.start_editing(
-                                        EditTarget::NewSection {
-                                            move_project: Some(path),
-                                        },
-                                        window,
-                                        cx,
-                                    )
+                            menu.separator()
+                                .entry("New Section…", None, move |window, cx| {
+                                    let path = p.clone();
+                                    w.update(cx, |this, cx| {
+                                        this.start_editing(
+                                            EditTarget::NewSection {
+                                                move_project: Some(path),
+                                            },
+                                            window,
+                                            cx,
+                                        )
+                                    })
+                                    .ok();
                                 })
-                                .ok();
-                            })
                         }
                     });
 
@@ -1083,9 +1145,9 @@ impl Render for Portal {
             .key_context("Portal")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &AddFolder, window, cx| this.add_folder(window, cx)))
-            .on_action(cx.listener(|this, _: &AddCurrentProject, _, cx| {
-                this.add_current_project(cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &AddCurrentProject, _, cx| this.add_current_project(cx)),
+            )
             .on_action(cx.listener(|this, _: &NewSection, window, cx| {
                 this.start_editing(EditTarget::NewSection { move_project: None }, window, cx)
             }))
@@ -1121,4 +1183,3 @@ impl Render for Portal {
             )
     }
 }
-

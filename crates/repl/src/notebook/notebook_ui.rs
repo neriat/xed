@@ -5,8 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 use anyhow::{Context as _, Result};
 use client::proto::ViewId;
 use collections::HashMap;
-use editor::DisplayPoint;
-use feature_flags::{FeatureFlagAppExt as _, NotebookFeatureFlag};
+use editor::{DisplayPoint, Editor};
 use futures::FutureExt;
 use futures::future::Shared;
 use gpui::{
@@ -14,14 +13,14 @@ use gpui::{
     ListState, Point, Task, TaskExt, actions, list, prelude::*,
 };
 use jupyter_protocol::JupyterKernelspec;
-use language::{Language, LanguageRegistry};
+use language::{Buffer, BufferEvent, Language, LanguageRegistry};
 use log;
 use project::{Project, ProjectEntryId, ProjectPath};
 use settings::Settings as _;
 use ui::{CommonAnimationExt, KeyBinding, Tooltip, prelude::*};
 use workspace::item::{ItemEvent, SaveOptions, TabContentParams};
 use workspace::searchable::SearchableItemHandle;
-use workspace::{Item, ItemHandle, Pane, ProjectItem, ToolbarItemLocation};
+use workspace::{Item, ItemHandle, Pane, ProjectItem, ToolbarItemLocation, Workspace};
 
 use super::{Cell, CellEvent, CellPosition, MarkdownCellEvent, RenderableCell};
 
@@ -31,6 +30,7 @@ use serde_json;
 use uuid::Uuid;
 
 use crate::components::{KernelPickerDelegate, KernelSelector};
+use crate::jupyter_settings::JupyterSettings;
 use crate::kernels::{
     Kernel, KernelSession, KernelSpecification, KernelStatus, LocalKernelSpecification,
     NativeRunningKernel, RemoteRunningKernel, SshRunningKernel, WslRunningKernel,
@@ -45,7 +45,7 @@ use zed_actions::editor::{MoveDown, MoveUp};
 use zed_actions::notebook::{
     AddCodeBlock, AddMarkdownBlock, ClearOutputs, DeleteCell, EnterCommandMode, EnterEditMode,
     InterruptKernel, MoveCellDown, MoveCellUp, NotebookMoveDown, NotebookMoveUp, OpenNotebook,
-    RestartKernel, Run, RunAll, RunAndAdvance,
+    OpenNotebookView, OpenSource, RestartKernel, Run, RunAll, RunAndAdvance,
 };
 
 /// Whether the notebook is in command mode (navigating cells) or edit mode (editing a cell).
@@ -72,21 +72,113 @@ pub(crate) const CONTROL_SIZE: f32 = 20.0;
 const NOTEBOOK_EXTENSION: &str = "ipynb";
 
 pub fn init(cx: &mut App) {
-    if cx.has_flag::<NotebookFeatureFlag>() || std::env::var("LOCAL_NOTEBOOK_DEV").is_ok() {
-        workspace::register_project_item::<NotebookEditor>(cx);
-    }
+    // xed: upstream gates the notebook view behind a staff-only feature flag;
+    // xed shows it by default (see `jupyter.open_notebooks_in_notebook_view`).
+    workspace::register_project_item::<NotebookEditor>(cx);
 
-    cx.observe_flag::<NotebookFeatureFlag, _>({
-        move |flag, cx| {
-            if *flag {
-                workspace::register_project_item::<NotebookEditor>(cx);
-            } else {
-                // todo: there is no way to unregister a project item, so if the feature flag
-                // gets turned off they need to restart Zed.
+    cx.observe_new(|workspace: &mut Workspace, _, _| {
+        workspace.register_action(|workspace, _: &OpenSource, window, cx| {
+            if let Some(notebook) = workspace.active_item_as::<NotebookEditor>(cx) {
+                open_source(workspace, notebook, window, cx);
             }
-        }
+        });
+        workspace.register_action(|workspace, _: &OpenNotebookView, window, cx| {
+            if let Some(editor) = workspace.active_item_as::<Editor>(cx) {
+                open_notebook_view(workspace, editor, window, cx);
+            }
+        });
     })
     .detach();
+}
+
+/// Replaces the notebook view with a text editor on the notebook's JSON.
+fn open_source(
+    workspace: &mut Workspace,
+    notebook: Entity<NotebookEditor>,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    if notebook.read(cx).is_dirty(cx) {
+        workspace.show_error(
+            "Save the notebook before switching to its source.".to_string(),
+            cx,
+        );
+        return;
+    }
+    let Some(pane) = workspace.pane_for(&notebook) else {
+        return;
+    };
+    let buffer = notebook.read(cx).notebook_item.read(cx).buffer.clone();
+    let project = workspace.project().clone();
+    let editor = cx.new(|cx| Editor::for_buffer(buffer, Some(project), window, cx));
+    replace_item(workspace, pane, &notebook, Box::new(editor), window, cx);
+}
+
+/// Replaces a text editor on an `.ipynb` file with the notebook view.
+fn open_notebook_view(
+    workspace: &mut Workspace,
+    editor: Entity<Editor>,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let Some(project_path) = editor.project_path(cx) else {
+        return;
+    };
+    let project = workspace.project().clone();
+    if !is_notebook_path(&project, &project_path, cx) {
+        return;
+    }
+    if editor.read(cx).is_dirty(cx) {
+        workspace.show_error(
+            "Save the notebook's JSON before switching to the notebook view.".to_string(),
+            cx,
+        );
+        return;
+    }
+    let Some(pane) = workspace.pane_for(&editor) else {
+        return;
+    };
+    let load = load_notebook_item(project.clone(), project_path, cx);
+    cx.spawn_in(window, async move |workspace, cx| {
+        let notebook_item = load.await?;
+        workspace.update_in(cx, |workspace, window, cx| {
+            let notebook = cx.new(|cx| NotebookEditor::new(project, notebook_item, window, cx));
+            replace_item(workspace, pane, &editor, Box::new(notebook), window, cx);
+        })
+    })
+    .detach_and_log_err(cx);
+}
+
+fn replace_item(
+    workspace: &mut Workspace,
+    pane: Entity<Pane>,
+    old_item: &dyn ItemHandle,
+    new_item: Box<dyn ItemHandle>,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let index = pane.read(cx).index_for_item(old_item);
+    // Remove first: both items show the same file, and a pane refuses to add an
+    // item for a file it already has open.
+    pane.update(cx, |pane, cx| {
+        pane.remove_item(old_item.item_id(), false, false, window, cx)
+    });
+    workspace.add_item(pane, new_item, index, true, true, window, cx);
+}
+
+fn is_notebook_path(project: &Entity<Project>, path: &ProjectPath, cx: &App) -> bool {
+    // For single-file worktrees the relative path is empty, so fall back
+    // to the absolute path to detect notebooks opened directly.
+    path.path.extension().unwrap_or_default() == NOTEBOOK_EXTENSION
+        || project
+            .read(cx)
+            .absolute_path(path, cx)
+            .and_then(|abs_path| {
+                abs_path
+                    .extension()
+                    .map(|extension| extension == NOTEBOOK_EXTENSION)
+            })
+            .unwrap_or(false)
 }
 
 pub struct NotebookEditor {
@@ -236,6 +328,21 @@ impl NotebookEditor {
             this.refresh_language(cx);
         })
         .detach();
+
+        // Follow rewrites of the file on disk (e.g. a notebook regenerated by a
+        // tool) unless the notebook has unsaved edits.
+        let buffer = notebook_item.read(cx).buffer.clone();
+        cx.subscribe_in(&buffer, window, |this, _, event, window, cx| {
+            if matches!(event, BufferEvent::Reloaded) && !this.is_dirty(cx) {
+                let project = this.project.clone();
+                this.reload(project, window, cx).detach_and_log_err(cx);
+            }
+        })
+        .detach();
+
+        // Loading sets each cell's text after its buffer is created, which marks
+        // the buffers dirty; a freshly opened notebook has no unsaved edits.
+        editor.mark_as_saved(cx);
 
         editor
     }
@@ -1219,6 +1326,20 @@ impl NotebookEditor {
                     .gap(DynamicSpacing::Base08.rems(cx))
                     .items_center()
                     .child(
+                        Self::render_notebook_control(
+                            "open-source",
+                            IconName::FileCode,
+                            window,
+                            cx,
+                        )
+                        .tooltip(move |_window, cx| {
+                            Tooltip::for_action("Show notebook JSON", &OpenSource, cx)
+                        })
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(OpenSource), cx);
+                        }),
+                    )
+                    .child(
                         Self::render_notebook_control("more-menu", IconName::Ellipsis, window, cx)
                             .tooltip(move |window, cx| (Tooltip::text("More options"))(window, cx)),
                     )
@@ -1637,6 +1758,9 @@ impl Focusable for NotebookEditor {
 pub struct NotebookItem {
     project_path: ProjectPath,
     languages: Arc<LanguageRegistry>,
+    /// Held so the buffer keeps tracking the file on disk; the view reloads
+    /// from it when the file changes.
+    buffer: Entity<Buffer>,
     // Raw notebook data
     notebook: nbformat::v4::Notebook,
     // Store our version of the notebook in memory (cell_order, cell_map)
@@ -1649,74 +1773,12 @@ impl project::ProjectItem for NotebookItem {
         path: &ProjectPath,
         cx: &mut App,
     ) -> Option<Task<anyhow::Result<Entity<Self>>>> {
-        let path = path.clone();
-        let project = project.clone();
-        let languages = project.read(cx).languages().clone();
-
-        // For single-file worktrees the relative path is empty, so fall back
-        // to the absolute path to detect notebooks opened directly.
-        let abs_path = project.read(cx).absolute_path(&path, cx);
-        let is_notebook = path.path.extension().unwrap_or_default() == NOTEBOOK_EXTENSION
-            || abs_path
-                .as_ref()
-                .and_then(|abs_path| abs_path.extension())
-                .is_some_and(|extension| extension == NOTEBOOK_EXTENSION);
-
-        if is_notebook {
-            Some(cx.spawn(async move |cx| {
-                // todo: watch for changes to the file
-                let buffer = project
-                    .update(cx, |project, cx| project.open_buffer(path.clone(), cx))
-                    .await?;
-                let file_content = buffer.read_with(cx, |buffer, _| buffer.text());
-
-                let notebook = if file_content.trim().is_empty() {
-                    nbformat::v4::Notebook {
-                        nbformat: 4,
-                        nbformat_minor: 5,
-                        cells: vec![],
-                        metadata: serde_json::from_str("{}").unwrap(),
-                    }
-                } else {
-                    let notebook = match nbformat::parse_notebook(&file_content) {
-                        Ok(nb) => nb,
-                        Err(_) => {
-                            // Pre-process to ensure IDs exist
-                            let mut json: serde_json::Value = serde_json::from_str(&file_content)?;
-                            if let Some(cells) =
-                                json.get_mut("cells").and_then(|c| c.as_array_mut())
-                            {
-                                for cell in cells {
-                                    if cell.get("id").is_none() {
-                                        cell["id"] =
-                                            serde_json::Value::String(Uuid::new_v4().to_string());
-                                    }
-                                }
-                            }
-                            let file_content = serde_json::to_string(&json)?;
-                            nbformat::parse_notebook(&file_content)?
-                        }
-                    };
-
-                    upgrade_notebook(notebook)?
-                };
-
-                let id = project
-                    .update(cx, |project, cx| {
-                        project.entry_for_path(&path, cx).map(|entry| entry.id)
-                    })
-                    .context("Entry not found")?;
-
-                Ok(cx.new(|_| NotebookItem {
-                    project_path: path,
-                    languages,
-                    notebook,
-                    id,
-                }))
-            }))
-        } else {
-            None
+        if !JupyterSettings::get_global(cx).open_notebooks_in_notebook_view
+            || !is_notebook_path(project, path, cx)
+        {
+            return None;
         }
+        Some(load_notebook_item(project.clone(), path.clone(), cx))
     }
 
     fn entry_id(&self, _: &App) -> Option<ProjectEntryId> {
@@ -1731,6 +1793,63 @@ impl project::ProjectItem for NotebookItem {
         // TODO: Track if notebook metadata or structure has changed
         false
     }
+}
+
+fn load_notebook_item(
+    project: Entity<Project>,
+    path: ProjectPath,
+    cx: &mut App,
+) -> Task<anyhow::Result<Entity<NotebookItem>>> {
+    let languages = project.read(cx).languages().clone();
+    cx.spawn(async move |cx| {
+        // todo: watch for changes to the file
+        let buffer = project
+            .update(cx, |project, cx| project.open_buffer(path.clone(), cx))
+            .await?;
+        let file_content = buffer.read_with(cx, |buffer, _| buffer.text());
+
+        let notebook = if file_content.trim().is_empty() {
+            nbformat::v4::Notebook {
+                nbformat: 4,
+                nbformat_minor: 5,
+                cells: vec![],
+                metadata: serde_json::from_str("{}").unwrap(),
+            }
+        } else {
+            let notebook = match nbformat::parse_notebook(&file_content) {
+                Ok(nb) => nb,
+                Err(_) => {
+                    // Pre-process to ensure IDs exist
+                    let mut json: serde_json::Value = serde_json::from_str(&file_content)?;
+                    if let Some(cells) = json.get_mut("cells").and_then(|c| c.as_array_mut()) {
+                        for cell in cells {
+                            if cell.get("id").is_none() {
+                                cell["id"] = serde_json::Value::String(Uuid::new_v4().to_string());
+                            }
+                        }
+                    }
+                    let file_content = serde_json::to_string(&json)?;
+                    nbformat::parse_notebook(&file_content)?
+                }
+            };
+
+            upgrade_notebook(notebook)?
+        };
+
+        let id = project
+            .update(cx, |project, cx| {
+                project.entry_for_path(&path, cx).map(|entry| entry.id)
+            })
+            .context("Entry not found")?;
+
+        Ok(cx.new(|_| NotebookItem {
+            project_path: path,
+            languages,
+            buffer,
+            notebook,
+            id,
+        }))
+    })
 }
 
 impl NotebookItem {
@@ -1845,12 +1964,19 @@ impl Item for NotebookEditor {
     }
 
     fn tab_content_text(&self, _detail: usize, cx: &App) -> SharedString {
-        self.notebook_item
-            .read(cx)
-            .project_path
+        let project_path = &self.notebook_item.read(cx).project_path;
+        // A notebook opened on its own is a single-file worktree with an empty
+        // relative path; its name is the worktree's.
+        project_path
             .path
             .file_name()
-            .map(|s| s.to_string())
+            .map(|name| name.to_string())
+            .or_else(|| {
+                self.project
+                    .read(cx)
+                    .worktree_for_id(project_path.worktree_id, cx)
+                    .map(|worktree| worktree.read(cx).root_name_str().to_string())
+            })
             .unwrap_or_default()
             .into()
     }
@@ -1965,6 +2091,7 @@ impl Item for NotebookEditor {
                 this.cell_map = cell_map;
                 this.cell_list =
                     ListState::new(this.cell_order.len(), gpui::ListAlignment::Top, px(1000.));
+                this.mark_as_saved(cx);
                 cx.notify();
             })?;
 
@@ -2047,10 +2174,11 @@ fn upgrade_notebook(notebook: nbformat::Notebook) -> anyhow::Result<nbformat::v4
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::TestAppContext;
-    use project::{FakeFs, Project, ProjectItem as _};
+    use gpui::{TestAppContext, UpdateGlobal as _};
+    use project::{FakeFs, Fs as _, Project, ProjectItem as _};
     use serde_json::json;
     use settings::SettingsStore;
+    use std::sync::Arc;
     use util::path;
     use util::rel_path::rel_path;
 
@@ -2296,6 +2424,131 @@ mod tests {
 
         notebook_item.read_with(cx, |item, _| {
             assert_eq!(item.notebook.cells.len(), 1);
+        });
+    }
+
+    async fn notebook_editor_for<'a>(
+        cx: &'a mut TestAppContext,
+        worktree_root: &str,
+        file: &str,
+    ) -> (
+        Arc<FakeFs>,
+        Entity<Project>,
+        Entity<NotebookEditor>,
+        &'a mut gpui::VisualTestContext,
+    ) {
+        cx.update(|cx| {
+            let settings_store = SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            editor::init(cx);
+        });
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(
+            path!("/notebooks"),
+            json!({ "test.ipynb": NOTEBOOK_WITH_ONE_CODE_CELL }),
+        )
+        .await;
+        let project = Project::test(fs.clone(), [worktree_root.as_ref()], cx).await;
+        cx.update(|cx| ReplStore::init(fs.clone(), cx));
+        let project_path = project.read_with(cx, |project, cx| {
+            let worktree = project.worktrees(cx).next().unwrap().read(cx);
+            ProjectPath {
+                worktree_id: worktree.id(),
+                path: if file.is_empty() {
+                    worktree.root_entry().unwrap().path.clone()
+                } else {
+                    rel_path(file).into()
+                },
+            }
+        });
+        let notebook_item = cx
+            .update(|cx| {
+                NotebookItem::try_open(&project, &project_path, cx)
+                    .expect("notebooks open in the notebook view by default")
+            })
+            .await
+            .expect("notebook should parse");
+        // Not added to a window: rendering animates the kernel status icon,
+        // which keeps `run_until_parked` from ever settling.
+        let cx = cx.add_empty_window();
+        let notebook_editor = cx.update(|window, cx| {
+            cx.new(|cx| NotebookEditor::new(project.clone(), notebook_item, window, cx))
+        });
+        cx.run_until_parked();
+        (fs, project, notebook_editor, cx)
+    }
+
+    #[gpui::test]
+    async fn test_notebook_view_setting(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let settings_store = SettingsStore::test(cx);
+            cx.set_global(settings_store);
+        });
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(
+            path!("/notebooks"),
+            json!({ "test.ipynb": NOTEBOOK_WITH_ONE_CODE_CELL }),
+        )
+        .await;
+        let project = Project::test(fs, [path!("/notebooks").as_ref()], cx).await;
+        let project_path = project.read_with(cx, |project, cx| ProjectPath {
+            worktree_id: project.worktrees(cx).next().unwrap().read(cx).id(),
+            path: rel_path("test.ipynb").into(),
+        });
+        cx.update(|cx| {
+            assert!(NotebookItem::try_open(&project, &project_path, cx).is_some());
+            SettingsStore::update_global(cx, |store, cx| {
+                store.update_user_settings(cx, |settings| {
+                    settings
+                        .editor
+                        .jupyter
+                        .get_or_insert_default()
+                        .open_notebooks_in_notebook_view = Some(false);
+                });
+            });
+            assert!(
+                NotebookItem::try_open(&project, &project_path, cx).is_none(),
+                "with the notebook view off, .ipynb files open as text"
+            );
+        });
+    }
+
+    #[gpui::test]
+    async fn test_opened_notebook_is_clean_and_named(cx: &mut TestAppContext) {
+        let (_fs, _project, notebook_editor, cx) =
+            notebook_editor_for(cx, path!("/notebooks/test.ipynb"), "").await;
+        notebook_editor.read_with(cx, |notebook_editor, cx| {
+            assert!(
+                !notebook_editor.is_dirty(cx),
+                "opening a notebook must not mark it as changed"
+            );
+            assert_eq!(notebook_editor.tab_content_text(0, cx), "test.ipynb");
+        });
+    }
+
+    #[gpui::test]
+    async fn test_notebook_follows_file_changes(cx: &mut TestAppContext) {
+        let (fs, _project, notebook_editor, cx) =
+            notebook_editor_for(cx, path!("/notebooks"), "test.ipynb").await;
+        let rewritten = NOTEBOOK_WITH_ONE_CODE_CELL.replace("print('hello')", "print('rewritten')");
+        fs.save(
+            path!("/notebooks/test.ipynb").as_ref(),
+            &rewritten.as_str().into(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        cx.run_until_parked();
+        notebook_editor.read_with(cx, |notebook_editor, cx| {
+            let source = notebook_editor
+                .to_notebook(cx)
+                .cells
+                .first()
+                .map(|cell| serde_json::to_string(cell).unwrap())
+                .unwrap_or_default();
+            assert!(source.contains("rewritten"), "cell source: {source}");
+            assert!(!notebook_editor.is_dirty(cx));
         });
     }
 

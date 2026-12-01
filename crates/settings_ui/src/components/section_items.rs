@@ -17,6 +17,8 @@ impl SettingsSectionHeader {
         }
     }
 
+    // Only used by the AI settings pages.
+    #[cfg_attr(not(feature = "ai"), allow(dead_code))]
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
         self

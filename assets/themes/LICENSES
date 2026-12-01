@@ -281,3 +281,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## [xed-black](https://github.com/ryokun6/cursor-themes)
+
+xed-black is a port of the "Cursor Dark" color theme that ships with the
+Cursor editor (extension "cursor-themes" by Anysphere, Inc.,
+https://github.com/ryokun6/cursor-themes).
+
+Colors were taken from cursor-dark-color-theme.json (cursor-themes 0.0.2) and
+mapped onto the Zed theme schema. All rights in the original color scheme
+remain with their respective owners.

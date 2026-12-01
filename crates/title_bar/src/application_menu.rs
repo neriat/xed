@@ -456,6 +456,8 @@ mod tests {
         init_test(cx);
 
         cx.update(|cx| {
+            // xed turns AI off by default; start enabled so the test observes a change.
+            DisableAiSettings::override_global(DisableAiSettings { disable_ai: false }, cx);
             cx.set_menus(vec![view_menu(true)]);
         });
 

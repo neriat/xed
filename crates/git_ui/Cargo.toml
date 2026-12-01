@@ -16,6 +16,8 @@ doctest = false
 [features]
 test-support = ["multi_buffer/test-support", "remote_connection/test-support"]
 call = ["dep:call"]
+# Commit-message model picker and project rules. xed builds without it.
+ai = ["dep:language_model_selector", "dep:prompt_store"]
 
 [dependencies]
 agent_settings.workspace = true
@@ -39,7 +41,7 @@ gpui.workspace = true
 itertools.workspace = true
 language.workspace = true
 language_model.workspace = true
-language_model_selector.workspace = true
+language_model_selector = { workspace = true, optional = true }
 log.workspace = true
 markdown.workspace = true
 menu.workspace = true
@@ -47,7 +49,7 @@ multi_buffer.workspace = true
 notifications.workspace = true
 picker.workspace = true
 project.workspace = true
-prompt_store.workspace = true
+prompt_store = { workspace = true, optional = true }
 rand.workspace = true
 release_channel.workspace = true
 remote_connection.workspace = true

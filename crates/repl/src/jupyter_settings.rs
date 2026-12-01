@@ -7,6 +7,7 @@ use settings::{RegisterSetting, Settings};
 #[derive(Debug, Default, RegisterSetting)]
 pub struct JupyterSettings {
     pub kernel_selections: HashMap<String, String>,
+    pub open_notebooks_in_notebook_view: bool,
 }
 
 impl JupyterSettings {
@@ -23,6 +24,9 @@ impl Settings for JupyterSettings {
         let jupyter = content.editor.jupyter.clone().unwrap();
         Self {
             kernel_selections: jupyter.kernel_selections.unwrap_or_default(),
+            open_notebooks_in_notebook_view: jupyter
+                .open_notebooks_in_notebook_view
+                .unwrap_or(true),
         }
     }
 }

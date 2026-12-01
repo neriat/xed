@@ -182,23 +182,31 @@ impl KeymapFile {
         source: Option<KeybindSource>,
         cx: &App,
     ) -> anyhow::Result<Vec<KeyBinding>> {
-        match Self::load(asset_str::<SettingsAssets>(asset_path).as_ref(), cx) {
-            KeymapFileLoadResult::Success { mut key_bindings } => match source {
-                Some(source) => Ok({
-                    for key_binding in &mut key_bindings {
-                        key_binding.set_meta(source.meta());
-                    }
-                    key_bindings
-                }),
-                None => Ok(key_bindings),
-            },
+        let mut key_bindings = match Self::load(asset_str::<SettingsAssets>(asset_path).as_ref(), cx)
+        {
+            KeymapFileLoadResult::Success { key_bindings } => key_bindings,
+            // xed: built-in keymaps still name actions of crates xed does not compile
+            // (AI, collaboration, debugger). Skip those bindings instead of failing.
+            KeymapFileLoadResult::SomeFailedToLoad {
+                key_bindings,
+                error_message,
+            } if !key_bindings.is_empty() => {
+                log::debug!("Skipped bindings in built-in keymap \"{asset_path}\": {error_message}");
+                key_bindings
+            }
             KeymapFileLoadResult::SomeFailedToLoad { error_message, .. } => {
                 anyhow::bail!("Error loading built-in keymap \"{asset_path}\": {error_message}",)
             }
             KeymapFileLoadResult::JsonParseFailure { error } => {
                 anyhow::bail!("JSON parse error in built-in keymap \"{asset_path}\": {error}")
             }
+        };
+        if let Some(source) = source {
+            for key_binding in &mut key_bindings {
+                key_binding.set_meta(source.meta());
+            }
         }
+        Ok(key_bindings)
     }
 
     pub fn load_asset_allow_partial_failure(

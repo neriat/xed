@@ -115,6 +115,7 @@ members = [
     "crates/http_proxy",
     "crates/icons",
     "crates/image_viewer",
+    "crates/pdf_viewer",
     "crates/input_latency_ui",
     "crates/inspector_ui",
     "crates/install_cli",
@@ -168,6 +169,7 @@ members = [
     "crates/picker",
     "crates/picker_preview",
     "crates/platform_title_bar",
+    "crates/portal",
     "crates/prettier",
     "crates/project",
     "crates/project_benchmarks",
@@ -393,6 +395,7 @@ http_client_tls = { path = "crates/http_client_tls" }
 http_proxy = { path = "crates/http_proxy" }
 icons = { path = "crates/icons" }
 image_viewer = { path = "crates/image_viewer" }
+pdf_viewer = { path = "crates/pdf_viewer" }
 input_latency_ui = { path = "crates/input_latency_ui" }
 inspector_ui = { path = "crates/inspector_ui" }
 install_cli = { path = "crates/install_cli" }
@@ -447,6 +450,7 @@ perf = { path = "tooling/perf", default-features = false }
 picker = { path = "crates/picker" }
 picker_preview = { path = "crates/picker_preview" }
 platform_title_bar = { path = "crates/platform_title_bar" }
+portal = { path = "crates/portal" }
 prettier = { path = "crates/prettier" }
 project = { path = "crates/project" }
 project_panel = { path = "crates/project_panel" }
@@ -642,6 +646,7 @@ font-kit = { git = "https://github.com/zed-industries/font-kit", rev = "94b0f281
 foreign-types = "0.5"
 fork = "0.4.0"
 futures = "0.3.34"
+hayro = "0.9"
 futures-concurrency = "7.7.1"
 futures-lite = "2"
 gh-workflow = { git = "https://github.com/zed-industries/gh-workflow", rev = "37f3c0575d379c218a9c455ee67585184e40d43f" }
@@ -1219,3 +1224,12 @@ nonminimal_bool = "allow"
 # this workspace on purpose.
 [workspace.metadata.dylint]
 libraries = [{ path = "tooling/lints" }]
+
+# xed: disk-lean local profile (no debuginfo, no LTO, no incremental)
+[profile.xed]
+inherits = "release"
+debug = false
+lto = false
+codegen-units = 16
+incremental = false
+strip = "debuginfo"

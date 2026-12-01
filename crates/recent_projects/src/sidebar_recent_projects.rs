@@ -125,6 +125,7 @@ pub struct SidebarRecentProjectsDelegate {
 
 impl SidebarRecentProjectsDelegate {
     pub fn set_workspaces(&mut self, workspaces: Vec<RecentWorkspace>) {
+        let workspaces = crate::without_remote(workspaces);
         self.has_any_non_local_projects = workspaces
             .iter()
             .any(|workspace| !matches!(workspace.location, SerializedWorkspaceLocation::Local));
@@ -413,34 +414,36 @@ impl PickerDelegate for SidebarRecentProjectsDelegate {
                             cx.emit(DismissEvent);
                         }))
                 })
-                .child(
-                    ButtonLike::new("open_remote_folder")
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .gap_1()
-                                .justify_between()
-                                .child(Label::new("Open Remote Folder"))
-                                .child(KeyBinding::for_action(
-                                    &OpenRemote {
+                .when(crate::XED_REMOTE_DEVELOPMENT, |this| {
+                    this.child(
+                        ButtonLike::new("open_remote_folder")
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .gap_1()
+                                    .justify_between()
+                                    .child(Label::new("Open Remote Folder"))
+                                    .child(KeyBinding::for_action(
+                                        &OpenRemote {
+                                            from_existing_connection: false,
+                                            create_new_window: Some(false),
+                                        },
+                                        cx,
+                                    )),
+                            )
+                            .on_click(cx.listener(|_, _, window, cx| {
+                                window.dispatch_action(
+                                    OpenRemote {
                                         from_existing_connection: false,
                                         create_new_window: Some(false),
-                                    },
+                                    }
+                                    .boxed_clone(),
                                     cx,
-                                )),
-                        )
-                        .on_click(cx.listener(|_, _, window, cx| {
-                            window.dispatch_action(
-                                OpenRemote {
-                                    from_existing_connection: false,
-                                    create_new_window: Some(false),
-                                }
-                                .boxed_clone(),
-                                cx,
-                            );
-                            cx.emit(DismissEvent);
-                        })),
-                )
+                                );
+                                cx.emit(DismissEvent);
+                            })),
+                    )
+                })
                 .into_any(),
         )
     }

@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Build Xed and publish it as a GitHub release on neriat/xed.
+#
+#   script/xed-release           # build, zip, tag and publish
+#   script/xed-release --dry-run # build and zip only; print what would be published
+#
+# The tag is xed-v{version}, from the `version` in crates/zed/Cargo.toml: the same
+# version the app compares against when checking for updates. Bump it before each
+# release. The app is
+# signed with the local "Xed Local Signing" identity (script/xed-signing-identity),
+# so installing a release keeps macOS privacy permissions.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+DRY_RUN=false
+[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=true
+
+REPO=neriat/xed
+VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/zed/Cargo.toml | head -1)
+TAG="xed-v${VERSION}"
+# The nearest upstream Zed tag this build is based on.
+UPSTREAM_TAG=$(git describe --tags --abbrev=0 --exclude 'xed-v*')
+ARCH=$(uname -m)
+ZIP="target/Xed-${VERSION}-macos-${ARCH}.zip"
+
+if ! $DRY_RUN; then
+  if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+    echo "error: commit or stash tracked changes first; the release must match a commit" >&2
+    exit 1
+  fi
+  git fetch --quiet origin
+  if [[ "$(git rev-parse HEAD)" != "$(git rev-parse '@{upstream}')" ]]; then
+    echo "error: push HEAD to its upstream branch first" >&2
+    exit 1
+  fi
+  if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+    echo "error: $TAG already exists; bump the version in crates/zed/Cargo.toml first" >&2
+    exit 1
+  fi
+fi
+
+script/xed-bundle
+rm -f "$ZIP"
+# ditto keeps the bundle's symlinks, extended attributes and code signature intact.
+ditto -c -k --keepParent target/Xed.app "$ZIP"
+echo "Packaged $ZIP"
+
+PREVIOUS_TAG=$(git describe --tags --abbrev=0 --match "xed-v*" 2>/dev/null || true)
+NOTES=$(mktemp)
+trap 'rm -f "$NOTES"' EXIT
+{
+  echo "Xed ${VERSION}, based on Zed ${UPSTREAM_TAG}."
+  echo
+  echo "Install: unzip, move Xed.app to /Applications, and replace the old copy."
+  echo
+  echo "## Changes"
+  git log --no-merges --format='- %s' "${PREVIOUS_TAG:-$UPSTREAM_TAG}..HEAD"
+} > "$NOTES"
+
+if $DRY_RUN; then
+  echo "Dry run: would create $TAG on $REPO with $ZIP and these notes:"
+  cat "$NOTES"
+  exit 0
+fi
+
+# Releases belong to the personal account, even when gh's active account differs.
+export GH_TOKEN="${GH_TOKEN:-$(gh auth token -u neriat)}"
+git tag -a "$TAG" -m "Xed $VERSION"
+git push --quiet origin "$TAG"
+gh release create "$TAG" "$ZIP" --repo "$REPO" --title "Xed $VERSION" --notes-file "$NOTES"
+echo "Published https://github.com/$REPO/releases/tag/$TAG"

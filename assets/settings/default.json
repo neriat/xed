@@ -9,7 +9,7 @@
   "theme": {
     "mode": "system",
     "light": "One Light",
-    "dark": "One Dark",
+    "dark": "xed-black",
   },
   "icon_theme": "Zed (Default)",
   // The name of a base set of key bindings to use.
@@ -112,6 +112,19 @@
   "image_viewer": {
     // The unit for image file sizes: "binary" (KiB, MiB) or decimal (KB, MB)
     "unit": "binary",
+  },
+  "pdf_viewer": {
+    // Which engine renders PDF pages:
+    // "auto": Apple's built-in renderer on macOS, hayro elsewhere
+    // "native": Apple's built-in renderer (falls back to hayro off macOS)
+    // "hayro": the pure-Rust hayro renderer on every platform
+    "renderer": "auto",
+  },
+  // SVG preview settings
+  "svg_preview": {
+    // Whether to open SVG files in the rendered preview. Switch to the text
+    // editor with the preview's Edit button or `svg::CloseAndReturnToEditor`.
+    "open_svg_files_in_preview": true,
   },
   // Markdown preview settings
   "markdown_preview": {
@@ -629,13 +642,13 @@
     // Whether to show the project host and name in the titlebar.
     "show_project_items": true,
     // Whether to show onboarding banners in the titlebar.
-    "show_onboarding_banner": true,
+    "show_onboarding_banner": false,
     // Whether to show user picture in the titlebar.
     "show_user_picture": true,
     // Whether to show the user menu in the titlebar.
     "show_user_menu": true,
     // Whether to show the sign in button in the titlebar.
-    "show_sign_in": true,
+    "show_sign_in": false,
     // Whether to show the menus in the titlebar.
     "show_menus": false,
     // Whether to open the menus in the titlebar on hover.
@@ -755,8 +768,9 @@
   "gutter": {
     // Whether to show line numbers in the gutter.
     "line_numbers": true,
-    // Whether to show runnables buttons in the gutter.
-    "runnables": true,
+    // Whether to show runnables buttons in the gutter. Off in xed, which has no
+    // task UI; clicking one runs the task in a terminal.
+    "runnables": false,
     // Whether to show bookmarks in the gutter.
     "bookmarks": true,
     // Whether to show breakpoints in the gutter.
@@ -889,7 +903,7 @@
     // Default width of the project panel.
     "default_width": 240,
     // Where to dock the project panel. Can be 'left' or 'right'.
-    "dock": "right",
+    "dock": "left",
     // Spacing between worktree entries in the project panel. Can be 'comfortable' or 'standard'.
     "entry_spacing": "comfortable",
     // Whether to show file icons in the project panel.
@@ -1017,7 +1031,7 @@
     // Default width of the outline panel.
     "default_width": 300,
     // Where to dock the outline panel. Can be 'left' or 'right'.
-    "dock": "right",
+    "dock": "left",
     // Whether to show file icons in the outline panel.
     "file_icons": true,
     // What to show for directories in the outline panel.
@@ -1079,7 +1093,7 @@
   },
   "collaboration_panel": {
     // Whether to show the collaboration panel button in the status bar.
-    "button": true,
+    "button": false,
     // Where to dock the collaboration panel. Can be 'left' or 'right'.
     "dock": "right",
     // Default width of the collaboration panel.
@@ -1095,7 +1109,7 @@
     // Whether to show the git panel button in the status bar.
     "button": true,
     // Where to dock the git panel. Can be 'left' or 'right'.
-    "dock": "right",
+    "dock": "left",
     // Default width of the git panel.
     "default_width": 360,
     // Style of the git status indicator in the panel.
@@ -1734,9 +1748,9 @@
   // Control what info is collected by Zed.
   "telemetry": {
     // Send debug info like crash reports.
-    "diagnostics": true,
+    "diagnostics": false,
     // Send anonymized usage data like what languages you're using Zed with.
-    "metrics": true,
+    "metrics": false,
     // Allow sending requests to Anthropic models that cannot be offered with
     // Zero Data Retention
     "anthropic_retention": false,
@@ -1744,9 +1758,9 @@
   // Whether to disable all AI features in Zed.
   //
   // Default: false
-  "disable_ai": false,
-  // Automatically update Zed. This setting may be ignored on Linux if
-  // installed through a package manager.
+  "disable_ai": true,
+  // Check github.com/neriat/xed releases once a day and offer to open the
+  // release page when a newer Xed is available. Xed never installs updates itself.
   "auto_update": true,
   // How to render LSP `textDocument/documentColor` colors in the editor.
   //
@@ -2876,6 +2890,9 @@
   // Jupyter settings
   "jupyter": {
     "enabled": true,
+    // Whether to open .ipynb files in the notebook view. Switch to the raw JSON
+    // with the notebook's Source button or `notebook::OpenSource`.
+    "open_notebooks_in_notebook_view": true,
     "kernel_selections": {},
     // Specify the language name as the key and the kernel name as the value.
     // "kernel_selections": {
@@ -3045,7 +3062,7 @@
     "default_height": 300,
     "log_dap_communications": true,
     "format_dap_log_messages": true,
-    "button": true,
+    "button": false,
   },
   // Configures any number of settings profiles that are temporarily applied
   // when selected from `settings profile selector: toggle`.

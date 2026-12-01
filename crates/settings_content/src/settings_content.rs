@@ -243,6 +243,12 @@ pub struct SettingsContent {
     /// The settings for the image viewer.
     pub image_viewer: Option<ImageViewerSettingsContent>,
 
+    /// The settings for the PDF viewer.
+    pub pdf_viewer: Option<PdfViewerSettingsContent>,
+
+    /// The settings for the SVG preview.
+    pub svg_preview: Option<SvgPreviewSettingsContent>,
+
     /// The settings for the markdown preview.
     pub markdown_preview: Option<MarkdownPreviewSettingsContent>,
 
@@ -409,7 +415,7 @@ fallible_options::flattened_deserialize!(SettingsContent {
         call_hierarchy, command_palette, file_finder, git_panel, git_graph, tabs, tab_bar, tab_switcher, status_bar, preview_tabs, agent,
         agent_servers, audio, auto_update, base_keymap, collaboration_panel, debugger, diagnostics,
         git,
-        global_lsp_settings, image_viewer, markdown_preview, repl, helix_mode, hide_mouse,
+        global_lsp_settings, image_viewer, pdf_viewer, svg_preview, markdown_preview, repl, helix_mode, hide_mouse,
         journal, log, line_indicator_format, language_models, copilot, outline_panel, project_panel,
         node, proxy, reduce_motion, server_url, credentials_url, session, telemetry, terminal,
         title_bar, vim_mode, calls, which_key, vim, modeline_lines, feature_flags,
@@ -1414,6 +1420,52 @@ pub enum ImageFileSizeUnit {
     Binary,
     /// Displays file size in decimal units (e.g., KB, MB).
     Decimal,
+}
+
+/// The settings for the SVG preview.
+#[with_fallible_options]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, MergeFrom, Default, PartialEq)]
+pub struct SvgPreviewSettingsContent {
+    /// Whether to open SVG files in the rendered preview instead of the text editor.
+    ///
+    /// Default: true
+    pub open_svg_files_in_preview: Option<bool>,
+}
+
+/// The settings for the PDF viewer.
+#[with_fallible_options]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, MergeFrom, Default, PartialEq)]
+pub struct PdfViewerSettingsContent {
+    /// Which engine renders PDF pages.
+    ///
+    /// Default: "auto"
+    pub renderer: Option<PdfRenderer>,
+}
+
+#[with_fallible_options]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    MergeFrom,
+    Default,
+    PartialEq,
+    Eq,
+    strum::VariantArray,
+    strum::VariantNames,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PdfRenderer {
+    /// Apple's built-in renderer on macOS, hayro on other platforms.
+    #[default]
+    Auto,
+    /// The operating system's renderer (Apple CoreGraphics). Falls back to hayro where unavailable.
+    Native,
+    /// The pure-Rust hayro renderer, on every platform.
+    Hayro,
 }
 
 #[with_fallible_options]

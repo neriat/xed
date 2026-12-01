@@ -25,7 +25,7 @@ cp crates/zed/resources/Document.icns "$APP/Contents/Resources/Document.icns"
 # App icon (.icns) from the PNGs.
 ICONSET=$(mktemp -d)/AppIcon.iconset
 mkdir -p "$ICONSET"
-SRC=crates/zed/resources/app-icon-preview@2x.png
+SRC=crates/zed/resources/app-icon@2x.png
 for size in 16 32 128 256 512; do
   sips -z $size $size "$SRC" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
   sips -z $((size * 2)) $((size * 2)) "$SRC" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
@@ -68,9 +68,17 @@ EOF
 } > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
-codesign --force --deep --sign - \
-  --entitlements crates/zed/resources/zed.entitlements "$APP" 2>/dev/null
-echo "Bundled $APP ($VERSION)"
+# A stable local identity keeps the code signature identical across rebuilds, so macOS
+# privacy permissions (Documents access etc.) survive updates. Create it once with
+# script/xed-signing-identity; without it we fall back to an ad-hoc signature.
+IDENTITY="Xed Local Signing"
+if ! security find-identity -p codesigning | grep -q "\"$IDENTITY\""; then
+  echo "warning: '$IDENTITY' not found; signing ad-hoc (permissions reset on every build)" >&2
+  IDENTITY=-
+fi
+codesign --force --deep --sign "$IDENTITY" \
+  --entitlements crates/zed/resources/zed.entitlements "$APP"
+echo "Bundled $APP ($VERSION), signed with: $IDENTITY"
 
 if $INSTALL; then
   rm -rf /Applications/Xed.app

@@ -17,7 +17,7 @@ use gpui::{
     App, AppContext as _, AsyncWindowContext, Entity, EventEmitter, FocusHandle, Focusable, Render,
     SharedString, Subscription, Task, WeakEntity,
 };
-use language::{Anchor, Buffer, BufferId, Capability, OffsetRangeExt};
+use language::{Anchor, Bias, Buffer, BufferId, Capability, OffsetRangeExt, Point};
 use multi_buffer::{MultiBuffer, PathKey};
 use project::{
     ConflictSet, Project, ProjectPath,
@@ -56,7 +56,7 @@ pub struct DiffMultibuffer {
     buffer_subscriptions: HashMap<RepoPath, BufferSubscriptions>,
     workspace: WeakEntity<Workspace>,
     focus_handle: FocusHandle,
-    pending_scroll: Option<PathKey>,
+    pending_scroll: Option<(PathKey, Option<Point>)>,
     review_comment_count: usize,
     empty_label: SharedString,
     _task: Task<Result<()>>,
@@ -248,6 +248,34 @@ impl DiffMultibuffer {
         self.move_to_path(path_key, window, cx)
     }
 
+    /// Selects `point` (a position in the file's current contents) within the
+    /// file's section of the diff. Points in unchanged regions snap to the
+    /// nearest shown excerpt.
+    pub(crate) fn move_to_project_path_point(
+        &mut self,
+        project_path: &ProjectPath,
+        point: Point,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(git_repo) = self.branch_diff.read(cx).repo() else {
+            return;
+        };
+        let Some(repo_path) = git_repo
+            .read(cx)
+            .project_path_to_repo_path(project_path, cx)
+        else {
+            return;
+        };
+        let status = git_repo
+            .read(cx)
+            .status_for_path(&repo_path)
+            .map(|entry| entry.status)
+            .unwrap_or(FileStatus::Untracked);
+        let path_key = project_diff_path_key(&git_repo.read(cx), &repo_path, status, cx);
+        self.move_to_path_point(path_key, Some(point), window, cx)
+    }
+
     pub(crate) fn move_to_beginning(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.update(cx, |editor, cx| {
             editor.rhs_editor().update(cx, |editor, cx| {
@@ -264,22 +292,40 @@ impl DiffMultibuffer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(position) = self.multibuffer.read(cx).location_for_path(&path_key, cx) {
-            self.editor.update(cx, |editor, cx| {
-                editor.rhs_editor().update(cx, |editor, cx| {
-                    editor.change_selections(
-                        SelectionEffects::scroll(Autoscroll::focused()),
-                        window,
-                        cx,
-                        |s| {
-                            s.select_ranges([position..position]);
-                        },
-                    )
-                })
-            });
+        self.move_to_path_point(path_key, None, window, cx)
+    }
+
+    fn move_to_path_point(
+        &mut self,
+        path_key: PathKey,
+        point: Option<Point>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let multibuffer = self.multibuffer.read(cx);
+        let Some(file_start) = multibuffer.location_for_path(&path_key, cx) else {
+            self.pending_scroll = Some((path_key, point));
+            return;
+        };
+        let position = point
+            .and_then(|point| {
+                let buffer = multibuffer.buffer(file_start.buffer_id()?)?;
+                let point = buffer.read(cx).clip_point(point, Bias::Left);
+                multibuffer.buffer_point_to_anchor(&buffer, point, cx)
+            })
+            .unwrap_or(file_start);
+        let autoscroll = if point.is_some() {
+            Autoscroll::center()
         } else {
-            self.pending_scroll = Some(path_key);
-        }
+            Autoscroll::focused()
+        };
+        self.editor.update(cx, |editor, cx| {
+            editor.rhs_editor().update(cx, |editor, cx| {
+                editor.change_selections(SelectionEffects::scroll(autoscroll), window, cx, |s| {
+                    s.select_ranges([position..position]);
+                })
+            })
+        });
     }
 
     pub(crate) fn autoscroll(&self, cx: &mut Context<Self>) {
@@ -587,8 +633,11 @@ impl DiffMultibuffer {
                 editor.focus_handle(cx).focus(window, cx);
             });
         }
-        if self.pending_scroll.as_ref() == Some(&path_key) {
-            self.move_to_path(path_key, window, cx);
+        if let Some((pending_path_key, point)) = &self.pending_scroll
+            && *pending_path_key == path_key
+        {
+            let point = *point;
+            self.move_to_path_point(path_key, point, window, cx);
         }
 
         needs_fold.then_some(buffer_id)

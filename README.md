@@ -62,6 +62,37 @@ Without `--install`, `script/xed-bundle` leaves the app at `target/Xed.app`.
 Builds use the `xed` cargo profile and need a lot of disk: about 15 GB under
 `target/`.
 
+### Agent integration
+
+`xd focus` lets a terminal coding agent point Xed at code, and ask Xed what
+you are looking at. Xed updates in the background and does not take keyboard
+focus unless `--activate` is given.
+
+```sh
+xd focus src/main.rs:42          # open the file's repo/worktree, move to line 42
+xd focus ../repo-worktree        # switch to that repository or worktree
+xd focus src/main.rs:42 --diff   # show line 42 in the uncommitted changes view
+xd focus                         # print the current focus as JSON
+```
+
+The query prints:
+
+```json
+{
+  "workspace_roots": ["/abs/repo"],
+  "repository": { "path": "/abs/repo", "branch": "main" },
+  "view": "file",
+  "path": "/abs/repo/src/main.rs",
+  "selection": { "start": { "line": 42, "column": 1 }, "end": { "line": 44, "column": 9 } },
+  "selected_text": "..."
+}
+```
+
+`view` is `file`, `git_diff` or `other`. Lines and columns are 1-based. In the
+diff view, lines refer to the file's current contents. `path` is `null` for
+unsaved buffers and deleted lines. The query exits non-zero when Xed is not
+running, without launching it.
+
 ### Signing
 
 `script/xed-signing-identity` creates a self-signed "Xed Local Signing"

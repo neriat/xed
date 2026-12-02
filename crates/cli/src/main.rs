@@ -44,6 +44,10 @@ trait InstalledApp {
         user_data_dir: Option<&str>,
     ) -> io::Result<ExitStatus>;
     fn path(&self) -> PathBuf;
+    /// Whether this app is currently running, or `None` when that can't be determined.
+    fn is_running(&self) -> Option<bool> {
+        None
+    }
 }
 
 #[derive(Parser, Debug)]
@@ -159,6 +163,173 @@ struct Args {
     askpass: Option<String>,
 }
 
+/// `xd focus`: point Xed at code, or ask Xed what it is showing.
+#[derive(Parser, Debug)]
+#[command(
+    name = "xd focus",
+    disable_version_flag = true,
+    about = "Point Xed at a repository, worktree, file, line, or a line in the uncommitted diff.",
+    after_help = "Examples:
+    `xd focus`
+          Print what Xed is showing (workspace, repository, file, selection) as JSON
+    `xd focus src/main.rs:42`
+          Open the file's workspace in Xed and move to line 42
+    `xd focus ../repo-worktree`
+          Switch Xed to that repository or worktree
+    `xd focus src/main.rs:42 --diff`
+          Show line 42 inside the uncommitted changes view
+
+Xed stays in the background unless --activate is given.
+To open a file literally named `focus`, use `xd ./focus`."
+)]
+struct FocusArgs {
+    /// `path[:line[:column]]` or a directory. Omit to print the current focus as JSON.
+    #[arg(value_hint = clap::ValueHint::AnyPath)]
+    target: Option<String>,
+    /// Show the target line inside the uncommitted changes (git diff) view.
+    #[arg(long)]
+    diff: bool,
+    /// Workspace root to switch to, instead of the one containing the target.
+    #[arg(long, value_name = "DIR", value_hint = clap::ValueHint::DirPath)]
+    root: Option<PathBuf>,
+    /// Bring Xed to the front. By default Xed updates in the background.
+    #[arg(long)]
+    activate: bool,
+    /// Custom path to Xed.app or the xed binary
+    #[arg(long)]
+    zed: Option<PathBuf>,
+    /// Sets a custom directory for all user data
+    #[arg(long, value_name = "DIR", value_hint = clap::ValueHint::DirPath)]
+    user_data_dir: Option<String>,
+}
+
+/// If the command line is `xd [--zed X] [--user-data-dir X] focus ...`, returns
+/// the arguments to parse as `FocusArgs`. Only these two options may precede
+/// `focus`, so that any other invocation keeps treating `focus` as a path.
+fn focus_command_args(args: &[String]) -> Option<Vec<String>> {
+    const OPTIONS_WITH_VALUE: [&str; 2] = ["--zed", "--user-data-dir"];
+    let mut leading = Vec::new();
+    let mut index = 1;
+    while let Some(arg) = args.get(index) {
+        if OPTIONS_WITH_VALUE.contains(&arg.as_str()) {
+            leading.extend(args.get(index..index + 2)?.iter().cloned());
+            index += 2;
+        } else if OPTIONS_WITH_VALUE
+            .iter()
+            .any(|option| arg.starts_with(&format!("{option}=")))
+        {
+            leading.push(arg.clone());
+            index += 1;
+        } else {
+            break;
+        }
+    }
+    if args.get(index).map(String::as_str) != Some("focus") {
+        return None;
+    }
+    let mut focus_args = vec!["xd focus".to_string()];
+    focus_args.extend(leading);
+    focus_args.extend(args.get(index + 1..)?.iter().cloned());
+    Some(focus_args)
+}
+
+fn focus_request(args: &FocusArgs) -> Result<CliRequest> {
+    let target = args
+        .target
+        .as_deref()
+        .map(|target| -> Result<String> {
+            let resolved = parse_path_with_position(target)?;
+            anyhow::ensure!(
+                PathWithPosition::parse_str(&resolved).path.exists(),
+                "path does not exist: {target}"
+            );
+            Ok(resolved)
+        })
+        .transpose()?;
+    anyhow::ensure!(
+        target.is_some() || (!args.diff && args.root.is_none()),
+        "--diff and --root need a target path"
+    );
+    let root = args
+        .root
+        .as_deref()
+        .map(|root| {
+            root.canonicalize()
+                .with_context(|| format!("--root path does not exist: {}", root.display()))
+        })
+        .transpose()?;
+    Ok(CliRequest::Focus {
+        target,
+        root,
+        diff: args.diff,
+        activate: args.activate,
+    })
+}
+
+fn run_focus(args: FocusArgs) -> Result<()> {
+    if let Some(dir) = &args.user_data_dir {
+        paths::set_custom_data_dir(dir);
+    }
+    let app = Detect::detect(args.zed.as_deref()).context("Bundle detection")?;
+    let request = focus_request(&args)?;
+    // A query describes the running app; launching Xed just to answer it
+    // would open windows the user did not ask for.
+    if matches!(request, CliRequest::Focus { target: None, .. }) && app.is_running() == Some(false)
+    {
+        anyhow::bail!("Xed is not running");
+    }
+
+    let (server, server_name) =
+        IpcOneShotServer::<IpcHandshake>::new().context("Handshake before Xed spawn")?;
+    let exit_status = Arc::new(Mutex::new(None));
+    let receiver = thread::Builder::new()
+        .name("CliReceiver".to_string())
+        .spawn({
+            let exit_status = exit_status.clone();
+            move || {
+                let (_, handshake) = server.accept().context("Handshake after Xed spawn")?;
+                let (tx, rx) = (handshake.requests, handshake.responses);
+                tx.send(request)?;
+                handle_responses(&tx, &rx, &exit_status)
+            }
+        })
+        .context("spawning CLI receiver thread")?;
+
+    app.launch(format!("xed-cli://{server_name}"), args.user_data_dir.as_deref())?;
+    receiver
+        .join()
+        .map_err(|_| anyhow::anyhow!("CLI receiver thread panicked"))??;
+
+    if let Some(exit_status) = exit_status.lock().take() {
+        std::process::exit(exit_status);
+    }
+    Ok(())
+}
+
+fn handle_responses(
+    tx: &cli::ipc::IpcSender<CliRequest>,
+    rx: &cli::ipc::IpcReceiver<CliResponse>,
+    exit_status: &Mutex<Option<i32>>,
+) -> Result<()> {
+    while let Ok(response) = rx.recv() {
+        match response {
+            CliResponse::Ping => {}
+            CliResponse::Stdout { message } => println!("{message}"),
+            CliResponse::Stderr { message } => eprintln!("{message}"),
+            CliResponse::Exit { status } => {
+                exit_status.lock().replace(status);
+                return Ok(());
+            }
+            CliResponse::PromptOpenBehavior => {
+                let behavior =
+                    prompt_open_behavior().unwrap_or(cli::CliBehaviorSetting::ExistingWindow);
+                tx.send(CliRequest::SetOpenBehavior { behavior })?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Returns whether a `--diff` argument refers to an existing path, allowing a
 /// trailing `:line:column` suffix (parsed later by the Zed side, matching how
 /// regular `zed path:line:column` arguments are handled).
@@ -271,6 +442,77 @@ mod tests {
     use util::path;
     use util::paths::SanitizedPath;
     use util::test::TempTree;
+
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| arg.to_string()).collect()
+    }
+
+    #[test]
+    fn test_focus_command_args() {
+        assert_eq!(
+            focus_command_args(&strings(&["xd", "focus", "src/main.rs:3", "--diff"])),
+            Some(strings(&["xd focus", "src/main.rs:3", "--diff"]))
+        );
+        assert_eq!(
+            focus_command_args(&strings(&["xd", "focus"])),
+            Some(strings(&["xd focus"]))
+        );
+        assert_eq!(
+            focus_command_args(&strings(&[
+                "xd",
+                "--zed",
+                "target/debug/xed",
+                "--user-data-dir=/tmp/data",
+                "focus",
+                "x",
+            ])),
+            Some(strings(&[
+                "xd focus",
+                "--zed",
+                "target/debug/xed",
+                "--user-data-dir=/tmp/data",
+                "x",
+            ]))
+        );
+        assert_eq!(focus_command_args(&strings(&["xd", "foo"])), None);
+        assert_eq!(focus_command_args(&strings(&["xd", "./focus"])), None);
+        assert_eq!(focus_command_args(&strings(&["xd", "-n", "focus"])), None);
+        assert_eq!(focus_command_args(&strings(&["xd", "--zed"])), None);
+        assert_eq!(focus_command_args(&strings(&["xd"])), None);
+    }
+
+    #[test]
+    fn test_focus_request() {
+        let dir = TempTree::new(json!({ "file.rs": "fn main() {}\n" }));
+        let file = dir.path().join("file.rs");
+        let args = FocusArgs::parse_from(["xd focus", &format!("{}:1", file.display()), "--diff"]);
+        let CliRequest::Focus {
+            target,
+            root,
+            diff,
+            activate,
+        } = focus_request(&args).unwrap()
+        else {
+            panic!("expected a focus request");
+        };
+        let target = target.unwrap();
+        assert!(target.ends_with("file.rs:1"), "{target}");
+        assert_eq!(root, None);
+        assert!(diff);
+        assert!(!activate);
+
+        let missing = FocusArgs::parse_from(["xd focus", "does/not/exist.rs"]);
+        assert!(focus_request(&missing).is_err());
+
+        let diff_without_target = FocusArgs::parse_from(["xd focus", "--diff"]);
+        assert!(focus_request(&diff_without_target).is_err());
+
+        let query = FocusArgs::parse_from(["xd focus"]);
+        assert!(matches!(
+            focus_request(&query).unwrap(),
+            CliRequest::Focus { target: None, .. }
+        ));
+    }
 
     macro_rules! assert_path_eq {
         ($left:expr, $right:expr) => {
@@ -465,6 +707,11 @@ fn run() -> Result<()> {
     if let Ok(socket) = std::env::var("ZED_ASKPASS_SOCKET") {
         askpass::main_from_args(&socket, std::env::args().skip(1));
         return Ok(());
+    }
+
+    let raw_args: Vec<String> = std::env::args().collect();
+    if let Some(focus_args) = focus_command_args(&raw_args) {
+        return run_focus(FocusArgs::parse_from(focus_args));
     }
 
     let args = Args::parse();
@@ -694,24 +941,7 @@ fn run() -> Result<()> {
                     open_request
                 })?;
 
-                while let Ok(response) = rx.recv() {
-                    match response {
-                        CliResponse::Ping => {}
-                        CliResponse::Stdout { message } => println!("{message}"),
-                        CliResponse::Stderr { message } => eprintln!("{message}"),
-                        CliResponse::Exit { status } => {
-                            exit_status.lock().replace(status);
-                            return Ok(());
-                        }
-                        CliResponse::PromptOpenBehavior => {
-                            let behavior = prompt_open_behavior()
-                                .unwrap_or(cli::CliBehaviorSetting::ExistingWindow);
-                            tx.send(CliRequest::SetOpenBehavior { behavior })?;
-                        }
-                    }
-                }
-
-                Ok(())
+                handle_responses(&tx, &rx, &exit_status)
             }
         })
         .unwrap();
@@ -813,14 +1043,14 @@ fn prompt_open_behavior() -> Option<cli::CliBehaviorSetting> {
     let items = [
         format!(
             "Add to existing Xed window ({})",
-            blue.apply_to("zed --existing")
+            blue.apply_to("xd --existing")
         ),
-        format!("Open a new window ({})", blue.apply_to("zed --classic")),
+        format!("Open a new window ({})", blue.apply_to("xd --classic")),
     ];
 
     let prompt = format!(
         "Configure default behavior for {}\n{}",
-        blue.apply_to("zed <path>"),
+        blue.apply_to("xd <path>"),
         console::style("You can change this later in Xed settings"),
     );
 
@@ -1431,6 +1661,37 @@ mod mac_os {
                 Bundle::LocalPath { executable, .. } => executable.clone(),
             }
         }
+
+        fn is_running(&self) -> Option<bool> {
+            let executable = InstalledApp::path(self);
+            let pattern = format!(
+                "^{}( |$)",
+                regex_escape(&executable.to_string_lossy())
+            );
+            let status = Command::new("pgrep")
+                .arg("-f")
+                .arg(pattern)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .ok()?;
+            // pgrep exits 1 when nothing matched and >1 on errors.
+            match status.code() {
+                Some(0) => Some(true),
+                Some(1) => Some(false),
+                _ => None,
+            }
+        }
+    }
+
+    fn regex_escape(text: &str) -> String {
+        let mut escaped = String::with_capacity(text.len());
+        for character in text.chars() {
+            if "\\.^$|?*+()[]{}".contains(character) {
+                escaped.push('\\');
+            }
+            escaped.push(character);
+        }
+        escaped
     }
 
     impl Bundle {

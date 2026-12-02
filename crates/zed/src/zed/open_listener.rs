@@ -708,6 +708,57 @@ pub async fn handle_cli_request(
             responses.send(response).log_err();
             responses.send(CliResponse::Exit { status }).log_err();
         }
+        CliRequest::Focus {
+            target: None,
+            ..
+        } => {
+            // Like DebugState, a query must not activate the app.
+            let response = cx
+                .update(crate::zed::cli_focus::query)
+                .and_then(|state| Ok(serde_json::to_string_pretty(&state)?));
+            let status = match response {
+                Ok(message) => {
+                    responses.send(CliResponse::Stdout { message }).log_err();
+                    0
+                }
+                Err(error) => {
+                    responses
+                        .send(CliResponse::Stderr {
+                            message: format!("{error:#}"),
+                        })
+                        .log_err();
+                    1
+                }
+            };
+            responses.send(CliResponse::Exit { status }).log_err();
+        }
+        CliRequest::Focus {
+            target: Some(target),
+            root,
+            diff,
+            activate,
+        } => {
+            let target = PathWithPosition::parse_str(&target);
+            let result =
+                crate::zed::cli_focus::focus(target, root, diff, activate, app_state, cx).await;
+            let status = match result {
+                Ok(warning) => {
+                    if let Some(message) = warning {
+                        responses.send(CliResponse::Stderr { message }).log_err();
+                    }
+                    0
+                }
+                Err(error) => {
+                    responses
+                        .send(CliResponse::Stderr {
+                            message: format!("{error:#}"),
+                        })
+                        .log_err();
+                    1
+                }
+            };
+            responses.send(CliResponse::Exit { status }).log_err();
+        }
     }
 }
 

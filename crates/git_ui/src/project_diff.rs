@@ -16,7 +16,7 @@ use gpui::{
     Action, App, AppContext as _, Entity, EventEmitter, FocusHandle, Focusable, Render,
     Subscription, Task, WeakEntity, actions,
 };
-use language::Capability;
+use language::{Capability, Point};
 use multi_buffer::MultiBuffer;
 use project::{
     Project, ProjectPath,
@@ -211,6 +211,62 @@ impl ProjectDiff {
         };
         project_diff.update(cx, |project_diff, cx| {
             project_diff.move_to_project_path(&project_path, window, cx);
+        });
+    }
+
+    /// Opens the uncommitted-changes diff on the repository containing
+    /// `project_path` and selects `point` (in the file's current contents).
+    pub fn deploy_at_project_point(
+        workspace: &mut Workspace,
+        project_path: ProjectPath,
+        point: Point,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        let repository = workspace
+            .project()
+            .read(cx)
+            .git_store()
+            .read(cx)
+            .repository_and_path_for_project_path(&project_path, cx)
+            .map(|(repository, _)| repository);
+
+        let existing = workspace.items_of_type::<Self>(cx).next();
+        let project_diff = if let Some(existing) = existing {
+            workspace.activate_item(&existing, true, true, window, cx);
+            existing
+        } else {
+            let workspace_handle = cx.entity();
+            let project_diff =
+                cx.new(|cx| Self::new(workspace.project().clone(), workspace_handle, window, cx));
+            workspace.add_item_to_active_pane(
+                Box::new(project_diff.clone()),
+                None,
+                true,
+                window,
+                cx,
+            );
+            project_diff
+        };
+
+        // A reused tab may be showing another repository; it does not follow
+        // the active repository on its own.
+        if let Some(repository) = repository {
+            let needs_switch = project_diff
+                .read(cx)
+                .repo(cx)
+                .map_or(true, |current| current.read(cx).id != repository.read(cx).id);
+            if needs_switch {
+                project_diff.update(cx, |project_diff, cx| {
+                    project_diff.set_repo(Some(repository), cx);
+                });
+            }
+        }
+
+        project_diff.update(cx, |project_diff, cx| {
+            project_diff.diff.update(cx, |diff, cx| {
+                diff.move_to_project_path_point(&project_path, point, window, cx)
+            });
         });
     }
 
@@ -998,7 +1054,7 @@ mod tests {
     use db::indoc;
     use editor::test::editor_test_context::{EditorTestContext, assert_state_with_diff};
     use gpui::{TestAppContext, VisualTestContext};
-    use multi_buffer::PathKey;
+    use multi_buffer::{PathKey, ToPoint as _};
     use project::{FakeFs, git_store::MAX_CONCURRENT_OBJECT_READS};
     use serde_json::json;
     use settings::{DiffViewStyle, GitPanelGroupBy, GitPanelSortBy, SettingsStore};
@@ -2388,5 +2444,95 @@ mod tests {
         cx.dispatch_action(editor::actions::MoveToBeginning);
 
         cx.assert_excerpts_with_selections(&format!("[EXCERPT]\nˇ{git_contents}"));
+    }
+
+    #[gpui::test]
+    async fn test_deploy_at_project_point_selects_line(cx: &mut TestAppContext) {
+        init_test(cx);
+
+        let head_contents: String = (1..=40).map(|line| format!("line {line}\n")).collect();
+        let current_contents = head_contents.replace("line 30\n", "changed 30\n");
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(
+            path!("/project"),
+            json!({
+                ".git": {},
+                "file.txt": current_contents,
+            }),
+        )
+        .await;
+        fs.set_head_and_index_for_repo(
+            Path::new(path!("/project/.git")),
+            &[("file.txt", head_contents.clone())],
+        );
+
+        let project = Project::test(fs, [Path::new(path!("/project"))], cx).await;
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = multi_workspace.read_with(cx, |mw, _| mw.workspace().clone());
+        cx.run_until_parked();
+
+        let project_path = project.read_with(cx, |project, cx| {
+            project
+                .find_project_path(path!("/project/file.txt"), cx)
+                .unwrap()
+        });
+
+        let selected_buffer_row = |cx: &mut VisualTestContext| {
+            let item = workspace.update(cx, |workspace, cx| {
+                workspace.active_item_as::<ProjectDiff>(cx).unwrap()
+            });
+            item.read_with(cx, |item, cx| {
+                let editor = item.editor(cx).read(cx).rhs_editor().clone();
+                let editor = editor.read(cx);
+                let snapshot = editor.buffer().read(cx).snapshot(cx);
+                let head = editor
+                    .selections
+                    .newest_anchor()
+                    .head()
+                    .to_point(&snapshot);
+                snapshot.point_to_buffer_point(head).unwrap().1.row
+            })
+        };
+
+        // The diff has not loaded yet, so the move must wait for the file.
+        workspace.update_in(cx, |workspace, window, cx| {
+            ProjectDiff::deploy_at_project_point(
+                workspace,
+                project_path.clone(),
+                Point::new(29, 0),
+                window,
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert_eq!(selected_buffer_row(cx), 29);
+
+        // Reusing the open tab moves to a line in the same hunk's context.
+        workspace.update_in(cx, |workspace, window, cx| {
+            ProjectDiff::deploy_at_project_point(
+                workspace,
+                project_path.clone(),
+                Point::new(28, 0),
+                window,
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert_eq!(selected_buffer_row(cx), 28);
+
+        // A line outside every excerpt snaps to the nearest shown excerpt.
+        workspace.update_in(cx, |workspace, window, cx| {
+            ProjectDiff::deploy_at_project_point(
+                workspace,
+                project_path.clone(),
+                Point::new(0, 0),
+                window,
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let row = selected_buffer_row(cx);
+        assert!((20..30).contains(&row), "unexpected row {row}");
     }
 }

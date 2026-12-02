@@ -912,6 +912,11 @@ pub(crate) fn open_startup_request(
             return;
         };
         let Some(requested) = cx.update(|cx| request.requested_paths(cx)) else {
+            // Focus requests target the user's restored windows, so let the
+            // restore finish rather than racing it with a new window.
+            if request.is_focus() && !restore_wait.is_terminated() {
+                restore_wait.as_mut().await;
+            }
             request.open(app_state, cx);
             return;
         };
@@ -988,6 +993,16 @@ impl StartupRequest {
             Self::Cli { request, .. } => RequestedPaths::of_cli_request(request, cx),
             Self::Other(request) => RequestedPaths::of_request(request),
         }
+    }
+
+    fn is_focus(&self) -> bool {
+        matches!(
+            self,
+            Self::Cli {
+                request: cli::CliRequest::Focus { .. },
+                ..
+            }
+        )
     }
 
     fn open_in_new_window(&mut self) {

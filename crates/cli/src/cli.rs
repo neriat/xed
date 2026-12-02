@@ -74,6 +74,18 @@ pub enum CliRequest {
     },
     /// Print a diagnostic snapshot of the app's GPUI and platform state.
     DebugState,
+    /// Point Xed at a repository, file, line, or line in the uncommitted diff,
+    /// or (when `target` is `None`) print what Xed is currently showing as JSON.
+    Focus {
+        /// Canonical absolute path, optionally suffixed with `:row[:column]` (1-based).
+        target: Option<String>,
+        /// Workspace root to activate instead of the one inferred from `target`.
+        root: Option<PathBuf>,
+        /// Show `target` inside the uncommitted-changes diff instead of a plain editor.
+        diff: bool,
+        /// Bring Xed to the front.
+        activate: bool,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]

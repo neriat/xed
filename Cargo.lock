@@ -22838,7 +22838,7 @@ dependencies = [
 
 [[package]]
 name = "zed"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "activity_indicator",
  "agent_settings",

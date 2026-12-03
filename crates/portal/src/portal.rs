@@ -9,6 +9,8 @@
 mod state;
 
 use editor::Editor;
+use fs::Fs;
+use futures::StreamExt as _;
 use gpui::{
     Action, App, ClipboardItem, Context, Entity, FocusHandle, Focusable, Hsla, PathPromptOptions,
     Pixels, Render, SharedString, Subscription, Task, TaskExt as _, WeakEntity, Window, actions,
@@ -49,6 +51,7 @@ const MIN_WIDTH: Pixels = px(200.);
 const MAX_WIDTH: Pixels = px(640.);
 const DEFAULT_WIDTH: Pixels = px(300.);
 const REFRESH_INTERVAL: Duration = Duration::from_secs(10);
+const WATCH_LATENCY: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Debug, PartialEq)]
 enum EditTarget {
@@ -77,6 +80,7 @@ pub struct Portal {
     /// portal.json, nor spawn real git processes.
     uses_disk: bool,
     _refresh_task: Task<()>,
+    _watch_task: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -94,6 +98,7 @@ impl Portal {
                     // Newly opened projects show up in "Unsorted".
                     let paths = workspace.read(cx).root_paths(cx);
                     if let [path] = paths.as_slice() {
+                        this.reload_if_changed(cx);
                         if this.data.find_project(path).is_none() && !this.is_known_worktree(path) {
                             this.data.add_project(path, None);
                             this.save(cx);
@@ -122,6 +127,24 @@ impl Portal {
             })
         };
 
+        // `xd portal set` edits portal.json from outside the app; pick those
+        // edits up right away instead of on the next refresh tick.
+        let watch_task = if !uses_disk {
+            Task::ready(())
+        } else {
+            let fs = <dyn Fs>::global(cx);
+            cx.spawn(async move |this, cx| {
+                let config_dir = paths::config_dir().clone();
+                let (events, _watcher) = fs.watch(&config_dir, WATCH_LATENCY).await;
+                futures::pin_mut!(events);
+                while events.next().await.is_some() {
+                    let Ok(()) = this.update(cx, |this, cx| this.reload_if_changed(cx)) else {
+                        break;
+                    };
+                }
+            })
+        };
+
         let mut this = Self {
             multi_workspace: multi_workspace.downgrade(),
             focus_handle: cx.focus_handle(),
@@ -133,6 +156,7 @@ impl Portal {
             editing: None,
             uses_disk,
             _refresh_task: refresh_task,
+            _watch_task: watch_task,
             _subscriptions: subscriptions,
         };
         this.reload(cx);
@@ -197,6 +221,9 @@ impl Portal {
     }
 
     fn update_data(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut PortalData)) {
+        // Apply the edit on top of any change made outside the app (e.g. by
+        // `xd portal set`) rather than overwriting it with a stale copy.
+        self.reload_if_changed(cx);
         f(&mut self.data);
         self.save(cx);
     }

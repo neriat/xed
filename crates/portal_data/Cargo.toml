@@ -1,0 +1,22 @@
+[package]
+name = "portal_data"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+description = "Data model of the Xed Portal sidebar (portal.json), shared by the app and the xd CLI."
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/portal_data.rs"
+doctest = false
+
+[dependencies]
+anyhow.workspace = true
+log.workspace = true
+paths.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+util.workspace = true

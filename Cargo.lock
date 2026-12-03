@@ -3070,6 +3070,7 @@ dependencies = [
  "parking_lot",
  "paths",
  "plist",
+ "portal_data",
  "rayon",
  "release_channel",
  "serde",
@@ -13959,19 +13960,32 @@ dependencies = [
 name = "portal"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "editor",
+ "fs",
+ "futures 0.3.34",
  "gpui",
  "log",
  "menu",
  "paths",
  "platform_title_bar",
- "serde",
+ "portal_data",
  "serde_json",
  "theme",
  "ui",
  "util",
  "workspace",
+]
+
+[[package]]
+name = "portal_data"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "log",
+ "paths",
+ "serde",
+ "serde_json",
+ "util",
 ]
 
 [[package]]
@@ -22824,7 +22838,7 @@ dependencies = [
 
 [[package]]
 name = "zed"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "activity_indicator",
  "agent_settings",

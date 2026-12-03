@@ -34,8 +34,10 @@ cli = [
     "dep:parking_lot",
     "dep:paths",
     "dep:plist",
+    "dep:portal_data",
     "dep:rayon",
     "dep:release_channel",
+    "dep:serde_json",
     "dep:tempfile",
     "dep:util",
     "dep:walkdir",
@@ -55,15 +57,16 @@ dialoguer = { workspace = true, optional = true }
 ipc-channel = "0.19"
 parking_lot = { workspace = true, optional = true }
 paths = { workspace = true, optional = true }
+portal_data = { workspace = true, optional = true }
 release_channel = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, optional = true }
 util = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 rayon = { workspace = true, optional = true }
 walkdir = { workspace = true, optional = true }
 
 [dev-dependencies]
-serde_json.workspace = true
 util = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]

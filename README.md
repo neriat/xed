@@ -64,18 +64,28 @@ Builds use the `xed` cargo profile and need a lot of disk: about 15 GB under
 
 ### Agent integration
 
-`xd focus` lets a terminal coding agent point Xed at code, and ask Xed what
-you are looking at. Xed updates in the background and does not take keyboard
-focus unless `--activate` is given.
+`xd` lets a terminal coding agent drive Xed. Commands follow the pattern
+`xd <area> get|set ...`, and `get` prints JSON (`--table` for people).
 
 ```sh
-xd focus src/main.rs:42          # open the file's repo/worktree, move to line 42
-xd focus ../repo-worktree        # switch to that repository or worktree
-xd focus src/main.rs:42 --diff   # show line 42 in the uncommitted changes view
-xd focus                         # print the current focus as JSON
+xd agent-setup --claude          # install the `xeditor` Claude Code skill
 ```
 
-The query prints:
+This writes `~/.claude/skills/xeditor/SKILL.md`, which teaches Claude Code the
+commands below. Use `--project` to install it into `./.claude/skills` instead,
+and `--force` to replace an edited copy.
+
+**Focus**: point Xed at code, or ask what you are looking at. Xed updates in
+the background and does not take keyboard focus unless `--activate` is given.
+
+```sh
+xd focus set src/main.rs:42          # open the file's repo/worktree, move to line 42
+xd focus set ../repo-worktree        # switch to that repository or worktree
+xd focus set src/main.rs:42 --diff   # show line 42 in the uncommitted changes view
+xd focus get                         # print the current focus as JSON
+```
+
+`xd focus get` prints:
 
 ```json
 {
@@ -90,8 +100,22 @@ The query prints:
 
 `view` is `file`, `git_diff` or `other`. Lines and columns are 1-based. In the
 diff view, lines refer to the file's current contents. `path` is `null` for
-unsaved buffers and deleted lines. The query exits non-zero when Xed is not
+unsaved buffers and deleted lines. `xd focus get` exits non-zero when Xed is not
 running, without launching it.
+
+**Portal**: list and organize sections, projects and git worktrees. These
+commands edit `~/.config/xed/portal.json`, so they work while Xed is closed,
+and a running Xed picks up the change immediately.
+
+```sh
+xd portal get                                        # sections → projects → worktrees
+xd portal get projects --section Work --pinned
+xd portal get worktrees --project xed --hidden
+xd portal set section Work --create
+xd portal set project ~/code/app --add --section Work
+xd portal set project app --pinned true --color blue
+xd portal set worktree ~/code/app-wt --hidden true
+```
 
 ### Signing
 

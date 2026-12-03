@@ -7,7 +7,9 @@
     allow(dead_code)
 )]
 
+mod agent_setup;
 mod completions;
+mod portal_command;
 
 use crate::completions::Shell;
 
@@ -163,29 +165,69 @@ struct Args {
     askpass: Option<String>,
 }
 
-/// `xd focus`: point Xed at code, or ask Xed what it is showing.
+/// Subcommands handled by [`XdCommand`]. Any other first argument is a path
+/// to open, so a file named like one of these must be passed as `./name`.
+const SUBCOMMANDS: [&str; 3] = ["focus", "portal", "agent-setup"];
+
 #[derive(Parser, Debug)]
 #[command(
-    name = "xd focus",
+    name = "xd",
     disable_version_flag = true,
-    about = "Point Xed at a repository, worktree, file, line, or a line in the uncommitted diff.",
     after_help = "Examples:
-    `xd focus`
+    `xd focus get`
           Print what Xed is showing (workspace, repository, file, selection) as JSON
-    `xd focus src/main.rs:42`
+    `xd focus set src/main.rs:42`
           Open the file's workspace in Xed and move to line 42
-    `xd focus ../repo-worktree`
-          Switch Xed to that repository or worktree
-    `xd focus src/main.rs:42 --diff`
+    `xd focus set src/main.rs:42 --diff`
           Show line 42 inside the uncommitted changes view
+    `xd portal get worktrees --project xed --visible`
+          List the Portal's visible worktrees of the `xed` project
+    `xd portal set worktree ../xed-wt --hidden true`
+          Hide a worktree in the Portal
+    `xd agent-setup --claude`
+          Install the `xeditor` Claude Code skill
 
-Xed stays in the background unless --activate is given.
-To open a file literally named `focus`, use `xd ./focus`."
+To open a file named like a subcommand, e.g. `focus`, use `xd ./focus`."
 )]
-struct FocusArgs {
-    /// `path[:line[:column]]` or a directory. Omit to print the current focus as JSON.
+struct XdCommand {
+    /// Custom path to Xed.app or the xed binary
+    #[arg(long, global = true)]
+    zed: Option<PathBuf>,
+    /// Sets a custom directory for all user data
+    #[arg(long, global = true, value_name = "DIR", value_hint = clap::ValueHint::DirPath)]
+    user_data_dir: Option<String>,
+    #[command(subcommand)]
+    command: XdSubcommand,
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum XdSubcommand {
+    /// Point Xed at code, or ask Xed what it is showing.
+    #[command(subcommand)]
+    Focus(FocusCommand),
+    /// List and edit the Portal's sections, projects and worktrees.
+    #[command(subcommand)]
+    Portal(portal_command::PortalCommand),
+    /// Install integrations that teach a coding agent to use `xd`.
+    AgentSetup(agent_setup::AgentSetupArgs),
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum FocusCommand {
+    /// Print what Xed is showing as JSON: workspace roots, repository, view
+    /// (file, git_diff or other), file path, selection and selected text.
+    /// Fails without launching Xed when it is not running.
+    Get,
+    /// Point Xed at a repository, worktree, file, line, or a line in the
+    /// uncommitted diff. Xed stays in the background unless --activate is given.
+    Set(FocusSetArgs),
+}
+
+#[derive(clap::Args, Debug)]
+struct FocusSetArgs {
+    /// `path[:line[:column]]` or a directory.
     #[arg(value_hint = clap::ValueHint::AnyPath)]
-    target: Option<String>,
+    target: String,
     /// Show the target line inside the uncommitted changes (git diff) view.
     #[arg(long)]
     diff: bool,
@@ -195,60 +237,80 @@ struct FocusArgs {
     /// Bring Xed to the front. By default Xed updates in the background.
     #[arg(long)]
     activate: bool,
-    /// Custom path to Xed.app or the xed binary
-    #[arg(long)]
-    zed: Option<PathBuf>,
-    /// Sets a custom directory for all user data
-    #[arg(long, value_name = "DIR", value_hint = clap::ValueHint::DirPath)]
-    user_data_dir: Option<String>,
 }
 
-/// If the command line is `xd [--zed X] [--user-data-dir X] focus ...`, returns
-/// the arguments to parse as `FocusArgs`. Only these two options may precede
-/// `focus`, so that any other invocation keeps treating `focus` as a path.
-fn focus_command_args(args: &[String]) -> Option<Vec<String>> {
+/// If the command line is `xd [--zed X] [--user-data-dir X] <subcommand> ...`
+/// for one of [`SUBCOMMANDS`], returns the arguments to parse as `XdCommand`.
+/// Only these two options may precede the subcommand, so that any other
+/// invocation keeps treating it as a path to open.
+fn subcommand_args(args: &[String]) -> Option<Vec<String>> {
     const OPTIONS_WITH_VALUE: [&str; 2] = ["--zed", "--user-data-dir"];
-    let mut leading = Vec::new();
     let mut index = 1;
     while let Some(arg) = args.get(index) {
         if OPTIONS_WITH_VALUE.contains(&arg.as_str()) {
-            leading.extend(args.get(index..index + 2)?.iter().cloned());
+            args.get(index + 1)?;
             index += 2;
         } else if OPTIONS_WITH_VALUE
             .iter()
             .any(|option| arg.starts_with(&format!("{option}=")))
         {
-            leading.push(arg.clone());
             index += 1;
         } else {
             break;
         }
     }
-    if args.get(index).map(String::as_str) != Some("focus") {
+    if !SUBCOMMANDS.contains(&args.get(index)?.as_str()) {
         return None;
     }
-    let mut focus_args = vec!["xd focus".to_string()];
-    focus_args.extend(leading);
-    focus_args.extend(args.get(index + 1..)?.iter().cloned());
-    Some(focus_args)
+    let mut command_args = vec!["xd".to_string()];
+    command_args.extend(args.get(1..)?.iter().cloned());
+    Some(command_args)
 }
 
-fn focus_request(args: &FocusArgs) -> Result<CliRequest> {
-    let target = args
-        .target
-        .as_deref()
-        .map(|target| -> Result<String> {
-            let resolved = parse_path_with_position(target)?;
-            anyhow::ensure!(
-                PathWithPosition::parse_str(&resolved).path.exists(),
-                "path does not exist: {target}"
-            );
-            Ok(resolved)
-        })
-        .transpose()?;
+fn run_subcommand(command: XdCommand) -> Result<()> {
+    if let Some(dir) = &command.user_data_dir {
+        paths::set_custom_data_dir(dir);
+    }
+    match command.command {
+        XdSubcommand::Focus(focus) => {
+            let request = focus_request(match &focus {
+                FocusCommand::Get => None,
+                FocusCommand::Set(args) => Some(args),
+            })?;
+            run_focus(
+                request,
+                command.zed.as_deref(),
+                command.user_data_dir.as_deref(),
+            )
+        }
+        XdSubcommand::Portal(portal) => {
+            let output = portal_command::run(portal, &portal_data::PortalData::file_path())?;
+            println!("{output}");
+            Ok(())
+        }
+        XdSubcommand::AgentSetup(args) => {
+            let current_dir = env::current_dir().context("reading the current directory")?;
+            let message = agent_setup::run(&args, util::paths::home_dir(), &current_dir)?;
+            println!("{message}");
+            Ok(())
+        }
+    }
+}
+
+fn focus_request(args: Option<&FocusSetArgs>) -> Result<CliRequest> {
+    let Some(args) = args else {
+        return Ok(CliRequest::Focus {
+            target: None,
+            root: None,
+            diff: false,
+            activate: false,
+        });
+    };
+    let target = parse_path_with_position(&args.target)?;
     anyhow::ensure!(
-        target.is_some() || (!args.diff && args.root.is_none()),
-        "--diff and --root need a target path"
+        PathWithPosition::parse_str(&target).path.exists(),
+        "path does not exist: {}",
+        args.target
     );
     let root = args
         .root
@@ -259,19 +321,15 @@ fn focus_request(args: &FocusArgs) -> Result<CliRequest> {
         })
         .transpose()?;
     Ok(CliRequest::Focus {
-        target,
+        target: Some(target),
         root,
         diff: args.diff,
         activate: args.activate,
     })
 }
 
-fn run_focus(args: FocusArgs) -> Result<()> {
-    if let Some(dir) = &args.user_data_dir {
-        paths::set_custom_data_dir(dir);
-    }
-    let app = Detect::detect(args.zed.as_deref()).context("Bundle detection")?;
-    let request = focus_request(&args)?;
+fn run_focus(request: CliRequest, zed: Option<&Path>, user_data_dir: Option<&str>) -> Result<()> {
+    let app = Detect::detect(zed).context("Bundle detection")?;
     // A query describes the running app; launching Xed just to answer it
     // would open windows the user did not ask for.
     if matches!(request, CliRequest::Focus { target: None, .. }) && app.is_running() == Some(false)
@@ -295,7 +353,7 @@ fn run_focus(args: FocusArgs) -> Result<()> {
         })
         .context("spawning CLI receiver thread")?;
 
-    app.launch(format!("xed-cli://{server_name}"), args.user_data_dir.as_deref())?;
+    app.launch(format!("xed-cli://{server_name}"), user_data_dir)?;
     receiver
         .join()
         .map_err(|_| anyhow::anyhow!("CLI receiver thread panicked"))??;
@@ -448,50 +506,85 @@ mod tests {
     }
 
     #[test]
-    fn test_focus_command_args() {
+    fn test_subcommand_args() {
         assert_eq!(
-            focus_command_args(&strings(&["xd", "focus", "src/main.rs:3", "--diff"])),
-            Some(strings(&["xd focus", "src/main.rs:3", "--diff"]))
+            subcommand_args(&strings(&["xd", "focus", "set", "src/main.rs:3", "--diff"])),
+            Some(strings(&["xd", "focus", "set", "src/main.rs:3", "--diff"]))
         );
         assert_eq!(
-            focus_command_args(&strings(&["xd", "focus"])),
-            Some(strings(&["xd focus"]))
-        );
-        assert_eq!(
-            focus_command_args(&strings(&[
+            subcommand_args(&strings(&[
                 "xd",
                 "--zed",
                 "target/debug/xed",
                 "--user-data-dir=/tmp/data",
-                "focus",
-                "x",
+                "portal",
+                "get",
             ])),
             Some(strings(&[
-                "xd focus",
+                "xd",
                 "--zed",
                 "target/debug/xed",
                 "--user-data-dir=/tmp/data",
-                "x",
+                "portal",
+                "get",
             ]))
         );
-        assert_eq!(focus_command_args(&strings(&["xd", "foo"])), None);
-        assert_eq!(focus_command_args(&strings(&["xd", "./focus"])), None);
-        assert_eq!(focus_command_args(&strings(&["xd", "-n", "focus"])), None);
-        assert_eq!(focus_command_args(&strings(&["xd", "--zed"])), None);
-        assert_eq!(focus_command_args(&strings(&["xd"])), None);
+        assert!(subcommand_args(&strings(&["xd", "agent-setup", "--claude"])).is_some());
+        assert_eq!(subcommand_args(&strings(&["xd", "foo"])), None);
+        assert_eq!(subcommand_args(&strings(&["xd", "./focus"])), None);
+        assert_eq!(subcommand_args(&strings(&["xd", "-n", "focus"])), None);
+        assert_eq!(subcommand_args(&strings(&["xd", "--zed"])), None);
+        assert_eq!(subcommand_args(&strings(&["xd"])), None);
+    }
+
+    #[test]
+    fn test_parse_subcommands() {
+        let command = XdCommand::try_parse_from(["xd", "--zed", "app", "focus", "get"]).unwrap();
+        assert_eq!(command.zed, Some(PathBuf::from("app")));
+        assert!(matches!(
+            command.command,
+            XdSubcommand::Focus(FocusCommand::Get)
+        ));
+        assert!(XdCommand::try_parse_from(["xd", "focus", "set"]).is_err());
+        assert!(
+            XdCommand::try_parse_from(["xd", "portal", "get", "worktrees", "--hidden"]).is_ok()
+        );
+        assert!(
+            XdCommand::try_parse_from([
+                "xd",
+                "portal",
+                "get",
+                "worktrees",
+                "--hidden",
+                "--visible"
+            ])
+            .is_err()
+        );
+        assert!(XdCommand::try_parse_from(["xd", "portal", "set", "worktree", "/tmp/wt"]).is_err());
+        assert!(XdCommand::try_parse_from(["xd", "agent-setup", "--claude"]).is_ok());
     }
 
     #[test]
     fn test_focus_request() {
         let dir = TempTree::new(json!({ "file.rs": "fn main() {}\n" }));
         let file = dir.path().join("file.rs");
-        let args = FocusArgs::parse_from(["xd focus", &format!("{}:1", file.display()), "--diff"]);
+        let parse_set = |args: &[&str]| {
+            let mut full = vec!["xd", "focus", "set"];
+            full.extend_from_slice(args);
+            match XdCommand::try_parse_from(full).unwrap().command {
+                XdSubcommand::Focus(FocusCommand::Set(args)) => args,
+                other => panic!("unexpected {other:?}"),
+            }
+        };
+
+        let target = format!("{}:1", file.display());
+        let set = parse_set(&[&target, "--diff"]);
         let CliRequest::Focus {
             target,
             root,
             diff,
             activate,
-        } = focus_request(&args).unwrap()
+        } = focus_request(Some(&set)).unwrap()
         else {
             panic!("expected a focus request");
         };
@@ -501,15 +594,11 @@ mod tests {
         assert!(diff);
         assert!(!activate);
 
-        let missing = FocusArgs::parse_from(["xd focus", "does/not/exist.rs"]);
-        assert!(focus_request(&missing).is_err());
+        let missing = parse_set(&["does/not/exist.rs"]);
+        assert!(focus_request(Some(&missing)).is_err());
 
-        let diff_without_target = FocusArgs::parse_from(["xd focus", "--diff"]);
-        assert!(focus_request(&diff_without_target).is_err());
-
-        let query = FocusArgs::parse_from(["xd focus"]);
         assert!(matches!(
-            focus_request(&query).unwrap(),
+            focus_request(None).unwrap(),
             CliRequest::Focus { target: None, .. }
         ));
     }
@@ -710,8 +799,8 @@ fn run() -> Result<()> {
     }
 
     let raw_args: Vec<String> = std::env::args().collect();
-    if let Some(focus_args) = focus_command_args(&raw_args) {
-        return run_focus(FocusArgs::parse_from(focus_args));
+    if let Some(command_args) = subcommand_args(&raw_args) {
+        return run_subcommand(XdCommand::parse_from(command_args));
     }
 
     let args = Args::parse();
@@ -1664,10 +1753,7 @@ mod mac_os {
 
         fn is_running(&self) -> Option<bool> {
             let executable = InstalledApp::path(self);
-            let pattern = format!(
-                "^{}( |$)",
-                regex_escape(&executable.to_string_lossy())
-            );
+            let pattern = format!("^{}( |$)", regex_escape(&executable.to_string_lossy()));
             let status = Command::new("pgrep")
                 .arg("-f")
                 .arg(pattern)

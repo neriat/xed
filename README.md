@@ -144,6 +144,120 @@ options, with their defaults:
 
 Everything else follows [Zed's documentation](https://zed.dev/docs).
 
+### Starter config
+
+The maintainer's own setup is a reasonable starting point. Copy it to
+`~/.config/xed/settings.json` and `~/.config/xed/keymap.json`.
+
+`settings.json`:
+
+```jsonc
+{
+  "cli_default_open_behavior": "existing_window",
+  "minimap": {
+    "show": "always"
+  },
+  "use_system_window_tabs": true,
+  "autosave": "on_focus_change",
+  "buffer_font_fallbacks": [
+    "JetBrainsMono Nerd Font Mono",
+    "Menlo",
+    "Monaco",
+    "Courier New",
+    "monospace"
+  ],
+  "buffer_font_family": "JetBrains Mono",
+  // "..." keeps the default exclusions and adds these.
+  "file_scan_exclusions": [
+    "**/__pycache__",
+    "**/.idea",
+    "**/.mypy_cache",
+    "**/.pytest_cache",
+    "**/.ruff_cache",
+    "**/.venv",
+    "..."
+  ],
+  "show_whitespaces": "trailing",
+  "base_keymap": "VSCode",
+  "icon_theme": "Zed (Default)",
+  "ui_font_size": 16,
+  "buffer_font_size": 13.0,
+  "theme": {
+    "mode": "system",
+    "light": "Gruvbox Dark",
+    "dark": "xed-black"
+  },
+
+  // Viewer-oriented layout: all file/git panels on the left (stock default is right).
+  "project_panel": { "dock": "left" },
+  "git_panel": { "dock": "left" },
+  "outline_panel": { "dock": "left" },
+  "collaboration_panel": { "button": false },
+  // Projects sidebar (cmd-alt-j) on the left; agent panel moved right so it
+  // doesn't share the left dock with the explorer.
+  "agent": {
+    "dock": "right",
+    "threads_sidebar": { "position": "left" },
+  },
+  // Open new projects as entries in the current window's sidebar.
+  "default_open_behavior": "existing_window",
+  "diff_view_style": "split",
+  "git": {
+    "date_format": "locale",
+    "inline_blame": {
+      "enabled": true,
+      "show_commit_summary": true,
+      "padding": 4,
+      "date_style": "relative",
+      "delay_ms": 0,
+    },
+  },
+  "telemetry": {
+    "diagnostics": false,
+    "metrics": false,
+  },
+}
+```
+
+`keymap.json`, on top of the VSCode base keymap, with Cursor-style bindings:
+
+```jsonc
+[
+  {
+    "context": "Workspace",
+    "bindings": {
+      "alt-s": "workspace::Save",
+      // Previous/next project in the sidebar
+      "alt-[": "multi_workspace::PreviousProject",
+      "alt-]": "multi_workspace::NextProject",
+      // Previous/next window tab
+      "ctrl-shift-cmd-[": "window::ShowPreviousWindowTab",
+      "ctrl-shift-cmd-]": "window::ShowNextWindowTab"
+    }
+  },
+  {
+    "context": "Editor",
+    "bindings": {
+      "alt-w": "editor::SelectLargerSyntaxNode",
+      "alt-shift-w": "editor::SelectSmallerSyntaxNode",
+      "alt-j": ["editor::SelectNext", { "replace_newest": false }],
+      "cmd-j": ["editor::SelectNext", { "replace_newest": false }],
+      "alt-c": "editor::Copy",
+      "alt-v": "editor::Paste",
+      "alt-x": "editor::Cut",
+      "alt-z": "editor::Undo",
+      "alt-y": "editor::Redo",
+      "alt-a": "editor::SelectAll",
+      "alt-f": "buffer_search::Deploy",
+      // Copy `relative/path.go:167-173` for the selection
+      "alt-shift-c": "editor::CopyFileLocation",
+      // Copy a GitHub permalink (HEAD sha + line range)
+      "alt-shift-p": "editor::CopyPermalinkToLine"
+    }
+  }
+]
+```
+
 ## Releasing
 
 Xed has its own version number, set in `crates/zed/Cargo.toml` and separate

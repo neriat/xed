@@ -273,6 +273,10 @@ fn run_subcommand(command: XdCommand) -> Result<()> {
     if let Some(dir) = &command.user_data_dir {
         paths::set_custom_data_dir(dir);
     }
+    // Before the command, because `send_request` may exit the process.
+    if !matches!(command.command, XdSubcommand::AgentSetup(_)) {
+        print_outdated_skill_notes();
+    }
     match command.command {
         XdSubcommand::Focus(focus) => {
             let request = focus_request(match &focus {
@@ -301,6 +305,20 @@ fn run_subcommand(command: XdCommand) -> Result<()> {
             println!("{message}");
             Ok(())
         }
+    }
+}
+
+fn print_outdated_skill_notes() {
+    match env::current_dir() {
+        Ok(current_dir) => {
+            for note in agent_setup::outdated_skill_notes(util::paths::home_dir(), &current_dir) {
+                eprintln!("{note}");
+            }
+        }
+        Err(error) => eprintln!(
+            "note: could not check whether the xeditor skill is up to date: \
+             reading the current directory: {error}"
+        ),
     }
 }
 

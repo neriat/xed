@@ -75,6 +75,11 @@ This writes `~/.claude/skills/xeditor/SKILL.md`, which teaches Claude Code the
 commands below. Use `--project` to install it into `./.claude/skills` instead,
 and `--force` to replace an edited copy.
 
+After an Xed update, `xd focus` and `xd portal` print a note on stderr if the
+installed skill came from a different version. Run `xd agent-setup --claude` to
+update it. Copies you have edited are left alone, and copies installed before
+Xed 0.0.4 need `--force` once.
+
 **Focus**: point Xed at code, or ask what you are looking at. Xed updates in
 the background and does not take keyboard focus unless `--activate` is given.
 

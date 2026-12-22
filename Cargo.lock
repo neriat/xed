@@ -3075,6 +3075,7 @@ dependencies = [
  "release_channel",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "util",
  "walkdir",
@@ -13969,8 +13970,11 @@ dependencies = [
  "paths",
  "platform_title_bar",
  "portal_data",
+ "project",
  "serde_json",
+ "settings",
  "theme",
+ "theme_settings",
  "ui",
  "util",
  "workspace",
@@ -22838,7 +22842,7 @@ dependencies = [
 
 [[package]]
 name = "zed"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "activity_indicator",
  "agent_settings",

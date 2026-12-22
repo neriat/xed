@@ -708,6 +708,11 @@ pub async fn handle_cli_request(
             responses.send(response).log_err();
             responses.send(CliResponse::Exit { status }).log_err();
         }
+        CliRequest::RefreshPortal => {
+            // Like DebugState, this must not activate the app.
+            cx.update(portal::refresh_all);
+            responses.send(CliResponse::Exit { status: 0 }).log_err();
+        }
         CliRequest::Focus {
             target: None,
             ..

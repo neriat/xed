@@ -1,6 +1,7 @@
 //! `xd portal get|set`: reads and edits the Portal's portal.json directly. The
 //! running Portal watches that file, so edits show up without IPC, and the
-//! commands work while Xed is closed.
+//! commands work while Xed is closed. `xd portal refresh` is the exception: it
+//! asks the running app to reload, for when the watcher misses a change.
 
 use anyhow::{Context as _, Result};
 use portal_data::{
@@ -13,6 +14,17 @@ use std::process::Command;
 
 #[derive(clap::Subcommand, Debug)]
 pub enum PortalCommand {
+    #[command(flatten)]
+    File(PortalFileCommand),
+    /// Reload the Portal in every open Xed window, including git worktrees and
+    /// status. Edits normally show up by themselves; use this if one doesn't.
+    /// Does nothing when Xed is not running.
+    Refresh,
+}
+
+/// Commands that work on portal.json, whether or not Xed is running.
+#[derive(clap::Subcommand, Debug)]
+pub enum PortalFileCommand {
     /// List Portal resources as JSON. Without a resource, prints the whole
     /// tree: sections, their projects, and each project's worktrees.
     Get(GetArgs),
@@ -176,11 +188,11 @@ struct WorktreeView {
 }
 
 /// Runs a portal command against `portal_file`, returning what to print.
-pub fn run(command: PortalCommand, portal_file: &Path) -> Result<String> {
+pub fn run(command: PortalFileCommand, portal_file: &Path) -> Result<String> {
     let mut data = load(portal_file)?;
     match command {
-        PortalCommand::Get(args) => get(&data, &args),
-        PortalCommand::Set(command) => {
+        PortalFileCommand::Get(args) => get(&data, &args),
+        PortalFileCommand::Set(command) => {
             let output = set(&mut data, command)?;
             data.save_to(portal_file)
                 .with_context(|| format!("saving {}", portal_file.display()))?;
@@ -778,7 +790,7 @@ mod tests {
     #[derive(clap::Parser)]
     struct TestCli {
         #[command(subcommand)]
-        command: PortalCommand,
+        command: PortalFileCommand,
     }
 
     fn run_args(args: &[&str], portal_file: &Path) -> Result<String> {

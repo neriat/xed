@@ -1,7 +1,7 @@
 ---
 name: xeditor
-description: Drive the Xed editor from the terminal with the `xd` CLI. Use it to show the user code in Xed (a file, a line, a repository or worktree, or a line in the uncommitted git diff), to find out what the user is looking at or has selected in Xed before explaining it, and to list or organize the Xed Portal (sections, projects, git worktrees). Triggers on "show me in Xed", "open it in Xed", "what am I looking at", "explain my selection", "the code I have open", "hide/show worktree", "move project to section". Usage `/xeditor focus <args>` or `/xeditor portal <args>`.
-argument-hint: focus get | focus set <path[:line]> [--diff] | portal get [sections|projects|worktrees] [filters] | portal set <section|project|worktree> ...
+description: Drive the Xed editor from the terminal with the `xd` CLI. Use it to show the user code in Xed (a file, a line, a repository or worktree, or a line in the uncommitted git diff), to find out what the user is looking at or has selected in Xed before explaining it, and to list or organize the Xed Portal (sections, projects, git worktrees). Triggers on "show me in Xed", "open it in Xed", "what am I looking at", "explain my selection", "the code I have open", "hide/show worktree", "move project to section", "refresh the Portal". Usage `/xeditor focus <args>` or `/xeditor portal <args>`.
+argument-hint: focus get | focus set <path[:line]> [--diff] | portal get [sections|projects|worktrees] [filters] | portal set <section|project|worktree> ... | portal refresh
 ---
 
 # xeditor
@@ -59,5 +59,9 @@ Editing (each command prints the updated resource):
 - `xd portal set section NAME --create | --rename NEW | --collapsed true|false | --move up|down | --delete`. Deleting a section moves its projects to "Unsorted".
 - `xd portal set project PATH|NAME --add [--section NAME] | --remove | --section NAME | --name NAME | --clear-name | --pinned true|false | --color red|orange|yellow|green|teal|blue|purple|pink|none | --expanded true|false | --show-hidden true|false`. `--remove` only removes the project from the Portal; the folder is not touched.
 - `xd portal set worktree PATH --hidden true|false`
+
+Refreshing:
+- `xd portal refresh` reloads the Portal in every open Xed window, including git worktrees and status. Edits normally show up without it. Run it when the user says the Portal looks out of date. It prints nothing on success, and does nothing if Xed is closed.
+- In Xed, the user can run `portal: refresh` from the command palette (`cmd-shift-p`).
 
 Before a destructive Portal edit (`--delete`, `--remove`), confirm with the user unless they asked for it explicitly.

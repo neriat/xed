@@ -11,7 +11,7 @@ mod agent_setup;
 mod completions;
 mod portal_command;
 
-use crate::completions::Shell;
+use crate::{completions::Shell, portal_command::PortalCommand};
 
 use anyhow::{Context as _, Result};
 use clap::{CommandFactory, Parser};
@@ -184,6 +184,8 @@ const SUBCOMMANDS: [&str; 3] = ["focus", "portal", "agent-setup"];
           List the Portal's visible worktrees of the `xed` project
     `xd portal set worktree ../xed-wt --hidden true`
           Hide a worktree in the Portal
+    `xd portal refresh`
+          Reload the Portal in every open Xed window
     `xd agent-setup --claude`
           Install the `xeditor` Claude Code skill
 
@@ -205,9 +207,9 @@ enum XdSubcommand {
     /// Point Xed at code, or ask Xed what it is showing.
     #[command(subcommand)]
     Focus(FocusCommand),
-    /// List and edit the Portal's sections, projects and worktrees.
+    /// List, edit and refresh the Portal's sections, projects and worktrees.
     #[command(subcommand)]
-    Portal(portal_command::PortalCommand),
+    Portal(PortalCommand),
     /// Install integrations that teach a coding agent to use `xd`.
     AgentSetup(agent_setup::AgentSetupArgs),
 }
@@ -277,17 +279,22 @@ fn run_subcommand(command: XdCommand) -> Result<()> {
                 FocusCommand::Get => None,
                 FocusCommand::Set(args) => Some(args),
             })?;
-            run_focus(
+            send_request(
                 request,
                 command.zed.as_deref(),
                 command.user_data_dir.as_deref(),
             )
         }
-        XdSubcommand::Portal(portal) => {
+        XdSubcommand::Portal(PortalCommand::File(portal)) => {
             let output = portal_command::run(portal, &portal_data::PortalData::file_path())?;
             println!("{output}");
             Ok(())
         }
+        XdSubcommand::Portal(PortalCommand::Refresh) => send_request(
+            CliRequest::RefreshPortal,
+            command.zed.as_deref(),
+            command.user_data_dir.as_deref(),
+        ),
         XdSubcommand::AgentSetup(args) => {
             let current_dir = env::current_dir().context("reading the current directory")?;
             let message = agent_setup::run(&args, util::paths::home_dir(), &current_dir)?;
@@ -328,13 +335,23 @@ fn focus_request(args: Option<&FocusSetArgs>) -> Result<CliRequest> {
     })
 }
 
-fn run_focus(request: CliRequest, zed: Option<&Path>, user_data_dir: Option<&str>) -> Result<()> {
+fn send_request(
+    request: CliRequest,
+    zed: Option<&Path>,
+    user_data_dir: Option<&str>,
+) -> Result<()> {
     let app = Detect::detect(zed).context("Bundle detection")?;
     // A query describes the running app; launching Xed just to answer it
     // would open windows the user did not ask for.
     if matches!(request, CliRequest::Focus { target: None, .. }) && app.is_running() == Some(false)
     {
         anyhow::bail!("Xed is not running");
+    }
+    // Not an error, so that `xd portal set ... && xd portal refresh` succeeds
+    // whether or not Xed is open.
+    if matches!(request, CliRequest::RefreshPortal) && app.is_running() == Some(false) {
+        eprintln!("Xed is not running; it reads portal.json when it starts");
+        return Ok(());
     }
 
     let (server, server_name) =
@@ -562,6 +579,23 @@ mod tests {
         );
         assert!(XdCommand::try_parse_from(["xd", "portal", "set", "worktree", "/tmp/wt"]).is_err());
         assert!(XdCommand::try_parse_from(["xd", "agent-setup", "--claude"]).is_ok());
+    }
+
+    #[test]
+    fn test_portal_subcommands() {
+        let parse = |args: &[&str]| {
+            let args = subcommand_args(&strings(args)).unwrap();
+            XdCommand::try_parse_from(args).map(|command| command.command)
+        };
+        assert!(matches!(
+            parse(&["xd", "portal", "refresh"]).unwrap(),
+            XdSubcommand::Portal(PortalCommand::Refresh)
+        ));
+        assert!(matches!(
+            parse(&["xd", "portal", "get", "projects"]).unwrap(),
+            XdSubcommand::Portal(PortalCommand::File(_))
+        ));
+        assert!(parse(&["xd", "portal", "refresh", "extra"]).is_err());
     }
 
     #[test]

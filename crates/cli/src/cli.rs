@@ -86,6 +86,8 @@ pub enum CliRequest {
         /// Bring Xed to the front.
         activate: bool,
     },
+    /// Reload portal.json and refresh git status in every window's Portal.
+    RefreshPortal,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

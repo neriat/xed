@@ -105,7 +105,9 @@ running, without launching it.
 
 **Portal**: list and organize sections, projects and git worktrees. These
 commands edit `~/.config/xed/portal.json`, so they work while Xed is closed,
-and a running Xed picks up the change immediately.
+and a running Xed picks up the change immediately. If the sidebar ever looks out
+of date, run `xd portal refresh`, or `portal: refresh` from the command palette.
+Both reload the Portal in every open window.
 
 ```sh
 xd portal get                                        # sections → projects → worktrees
@@ -115,6 +117,7 @@ xd portal set section Work --create
 xd portal set project ~/code/app --add --section Work
 xd portal set project app --pinned true --color blue
 xd portal set worktree ~/code/app-wt --hidden true
+xd portal refresh                                    # reload the sidebar in a running Xed
 ```
 
 ### Signing

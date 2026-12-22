@@ -12,9 +12,9 @@ use editor::Editor;
 use fs::Fs;
 use futures::StreamExt as _;
 use gpui::{
-    Action, App, ClipboardItem, Context, Entity, FocusHandle, Focusable, Hsla, PathPromptOptions,
-    Pixels, Render, SharedString, Subscription, Task, TaskExt as _, WeakEntity, Window, actions,
-    px, rgb,
+    Action, App, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global, Hsla,
+    PathPromptOptions, Pixels, Render, SharedString, Subscription, Task, TaskExt as _, WeakEntity,
+    Window, actions, px, rgb,
 };
 use platform_title_bar::SidebarWindowControls;
 use state::{GitInfo, PALETTE, PortalData, ProjectData, compact_path};
@@ -27,7 +27,7 @@ use ui::{
     ContextMenu, Disclosure, IconButton, IconName, IconSize, Label, LabelSize, ListItem,
     PopoverMenu, Tooltip, prelude::*, right_click_menu,
 };
-use util::path_list::PathList;
+use util::{ResultExt as _, path_list::PathList};
 use workspace::{
     MultiWorkspace, MultiWorkspaceEvent, OpenMode, Sidebar as WorkspaceSidebar, SidebarEvent,
     SidebarSide,
@@ -42,7 +42,7 @@ actions!(
         AddCurrentProject,
         /// Creates a new Portal section.
         NewSection,
-        /// Reloads portal.json and refreshes git status.
+        /// Reloads portal.json and refreshes git status in every window's Portal.
         Refresh,
     ]
 );
@@ -52,6 +52,27 @@ const MAX_WIDTH: Pixels = px(640.);
 const DEFAULT_WIDTH: Pixels = px(300.);
 const REFRESH_INTERVAL: Duration = Duration::from_secs(10);
 const WATCH_LATENCY: Duration = Duration::from_millis(100);
+
+/// The Portal of every open window. Refreshing goes through these handles rather
+/// than through the windows because the window dispatching an action can't be
+/// updated again until the dispatch is over.
+#[derive(Default)]
+struct OpenPortals(Vec<WeakEntity<Portal>>);
+
+impl Global for OpenPortals {}
+
+pub fn init(cx: &mut App) {
+    cx.on_action(|_: &Refresh, cx| refresh_all(cx));
+}
+
+/// Reloads portal.json and refreshes git status in every window's Portal.
+pub fn refresh_all(cx: &mut App) {
+    let open_portals = &mut cx.default_global::<OpenPortals>().0;
+    open_portals.retain(|portal| portal.upgrade().is_some());
+    for portal in open_portals.clone() {
+        portal.update(cx, |portal, cx| portal.refresh(cx)).log_err();
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 enum EditTarget {
@@ -145,6 +166,9 @@ impl Portal {
             })
         };
 
+        let this = cx.weak_entity();
+        cx.default_global::<OpenPortals>().0.push(this);
+
         let mut this = Self {
             multi_workspace: multi_workspace.downgrade(),
             focus_handle: cx.focus_handle(),
@@ -199,6 +223,12 @@ impl Portal {
         }
         self.data = PortalData::load_from(&PortalData::file_path());
         self.data_mtime = Self::mtime();
+        cx.notify();
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.reload(cx);
+        self.refresh_git(cx);
         cx.notify();
     }
 
@@ -1178,10 +1208,6 @@ impl Render for Portal {
             .on_action(cx.listener(|this, _: &NewSection, window, cx| {
                 this.start_editing(EditTarget::NewSection { move_project: None }, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &Refresh, _, cx| {
-                this.reload(cx);
-                this.refresh_git(cx);
-            }))
             .size_full()
             .bg(bg)
             .border_r_1()
@@ -1208,5 +1234,73 @@ impl Render for Portal {
                         }
                     }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, VisualTestContext};
+    use project::Project;
+    use settings::SettingsStore;
+    use std::{cell::Cell, rc::Rc};
+
+    #[gpui::test]
+    async fn test_refresh_reaches_every_window_without_portal_focus(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let settings_store = SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            editor::init(cx);
+            init(cx);
+        });
+        let fs = fs::FakeFs::new(cx.executor());
+        let mut windows = Vec::new();
+        for _ in 0..2 {
+            let project = Project::test(fs.clone(), [], cx).await;
+            let window = cx.add_window(|window, cx| MultiWorkspace::test_new(project, window, cx));
+            let multi_workspace = window.root(cx).unwrap();
+            let refresh_count = Rc::new(Cell::new(0));
+            // `Portal::new` reads the window's root, which `window.update` would lease.
+            let portal = cx
+                .update_window(window.into(), |_, window, cx| {
+                    cx.new(|cx| Portal::new(multi_workspace.clone(), window, cx))
+                })
+                .unwrap();
+            window
+                .update(cx, |multi_workspace, window, cx| {
+                    multi_workspace.register_sidebar(portal.clone(), cx);
+                    let workspace = multi_workspace.workspace().clone();
+                    window.focus(&workspace.focus_handle(cx), cx);
+                })
+                .unwrap();
+            cx.run_until_parked();
+            cx.update(|cx| {
+                let refresh_count = refresh_count.clone();
+                cx.observe(&portal, move |_, _| {
+                    refresh_count.set(refresh_count.get() + 1)
+                })
+                .detach();
+            });
+            windows.push((window, portal, refresh_count));
+        }
+
+        let (window, portal, _) = &windows[0];
+        let mut window_cx = VisualTestContext::from_window((*window).into(), cx);
+        window_cx.update(|window, cx| {
+            assert!(!portal.focus_handle(cx).contains_focused(window, cx));
+            let available_actions = window.available_actions(cx);
+            assert!(
+                available_actions
+                    .iter()
+                    .any(|action| action.partial_eq(&Refresh)),
+                "the command palette should offer the refresh"
+            );
+        });
+        window_cx.dispatch_action(Refresh);
+
+        for (_, _, refresh_count) in &windows {
+            assert_eq!(refresh_count.get(), 1);
+        }
     }
 }
